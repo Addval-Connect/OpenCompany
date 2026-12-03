@@ -575,6 +575,37 @@ async def _broadcast_trigger_waiting(
     )
 
 
+async def _broadcast_trigger_error(
+    *,
+    node_id: str,
+    workflow_id: Optional[str],
+    event_type: str,
+    error: str,
+    retry_policy: Optional[RetryPolicy] = None,
+) -> None:
+    """Broadcast trigger node ``"error"`` status after a failed poll cycle
+    (R10, Daniel's PR #82 review): the canvas must show the failure — a
+    lone log line is not visible to the operator. Retry-policy contract
+    matches :func:`_broadcast_trigger_idle`."""
+    kwargs: Dict[str, Any] = {"start_to_close_timeout": _STATUS_ACTIVITY_TIMEOUT}
+    if retry_policy is not None:
+        kwargs["retry_policy"] = retry_policy
+    await workflow.execute_activity(
+        _STATUS_ACTIVITY_NAME,
+        {
+            "node_id": node_id,
+            "status": "error",
+            "data": {
+                "message": error,
+                "error": error,
+                "event_type": event_type,
+            },
+            "workflow_id": workflow_id,
+        },
+        **kwargs,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Pure graph builder — kept in this module on purpose: the only consumer is
 # this workflow class, and inlining keeps the import surface deterministic

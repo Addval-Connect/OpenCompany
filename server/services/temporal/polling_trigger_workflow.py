@@ -196,6 +196,22 @@ class PollingTriggerWorkflow:
                 # don't terminate the listener over one bad cycle.
                 # Workflow Event History records the failure for ops.
                 workflow.logger.error(f"PollingTriggerWorkflow cycle failed (will retry next interval): {exc}")
+                # R10 (Daniel's PR #82 review): surface the failure through
+                # the trigger-status channel so the canvas shows it — a lone
+                # log line is not visible to the operator. Non-fatal.
+                try:
+                    from services.temporal._retry_policies import QUICK_ACTIVITY_RETRY
+                    from services.temporal.trigger_listener_workflow import _broadcast_trigger_error
+
+                    await _broadcast_trigger_error(
+                        node_id=listener_data["trigger_node_id"],
+                        workflow_id=listener_data.get("workflow_id"),
+                        event_type=listener_data.get("event_type", ""),
+                        error=str(exc),
+                        retry_policy=QUICK_ACTIVITY_RETRY,
+                    )
+                except Exception as status_exc:  # noqa: BLE001 — cosmetic UI signalling
+                    workflow.logger.warning(f"Trigger status broadcast failed (non-fatal): {status_exc}")
                 continue
 
             seen_ids = set(result.get("seen_ids") or [])

@@ -155,21 +155,24 @@ class MailReceiveNode(PollingTriggerNode):
     async def _ensure_resolved_folder(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Resolve a human folder display name to its Graph folder id.
 
-        ``folder`` accepts well-known names (inbox, ...) verbatim; anything
-        else that isn't already a raw folder id is resolved against the
-        mailbox's mail folders once per loop start so the poll activity
-        doesn't pay the listing round-trip on every cycle.
+        ``folder`` accepts well-known names (inbox, ...), raw Graph folder
+        ids (probed directly, D-1(b)) and human display names, resolved
+        once per loop start so the poll activity doesn't pay the listing
+        round-trip on every cycle.
+
+        Error classes (R10, decision D-2): a transient Graph failure
+        (401/429/5xx) propagates as :class:`MicrosoftGraphTransientError` —
+        never rewrapped as ``NodeUserError``, which Temporal treats as
+        non-retryable — and a configuration problem (folder not found,
+        invalid shape) propagates as ``NodeUserError``. Callers own the
+        logging; raising here would duplicate diagnostics.
         """
         folder = (params.get("folder") or "inbox").strip()
-        try:
-            resolved = await resolve_mail_folder(
-                params.get("mailbox"),
-                folder,
-                user_id=get_active_namespace(),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"[msMailReceive] Failed to resolve folder {folder!r}: {exc}")
-            raise
+        resolved = await resolve_mail_folder(
+            params.get("mailbox"),
+            folder,
+            user_id=get_active_namespace(),
+        )
         params["folder"] = resolved
         return params
 

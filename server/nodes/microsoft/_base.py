@@ -30,6 +30,18 @@ logger = get_logger(__name__)
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 
 
+class MicrosoftGraphTransientError(Exception):
+    """A transient Graph failure (401-after-refresh, 429, 5xx).
+
+    Deliberately NOT a ``NodeUserError``: Temporal's activity retry policy
+    filters non-retryable errors by type name
+    (``NON_RETRYABLE_ERROR_TYPES``), so keeping this a plain ``Exception``
+    preserves the retries a rate limit or brief outage needs. Configuration
+    and permission problems keep raising ``NodeUserError`` (fatal,
+    user-correctable). See PR #82 review comment R10 / decision D-2.
+    """
+
+
 def mailbox_base(mailbox: Optional[str] = None) -> str:
     """Return the Graph path prefix for the target mailbox.
 
@@ -226,14 +238,17 @@ async def _probe_mail_folder(base: str, folder: str, *, user_id: str) -> bool:
 
     D-1(b): a non-well-known ``folder`` value is probed as a raw folder id
     first (``GET mailFolders/{folder}``); only a 404 means "not an id" and
-    falls through to the displayName listing. Any other non-2xx response is
-    a genuine Graph failure and keeps raising.
+    falls through to the displayName listing. 401/429/5xx raise
+    :class:`MicrosoftGraphTransientError` (retryable); other non-2xx
+    responses (400/403) raise ``NodeUserError`` (configuration).
     """
     response = await _graph_get_response(f"{base}/mailFolders/{quote(folder, safe='')}", user_id=user_id)
     if response.status_code == 200:
         return True
     if response.status_code == 404:
         return False
+    if response.status_code in (401, 408, 429) or response.status_code >= 500:
+        raise MicrosoftGraphTransientError(_format_graph_error(response))
     raise NodeUserError(_format_graph_error(response))
 
 

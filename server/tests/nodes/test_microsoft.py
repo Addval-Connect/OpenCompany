@@ -836,6 +836,22 @@ class TestMsMailReceive:
         schema = MailReceiveParams.model_json_schema()
         assert "$defs" not in schema and "definitions" not in schema
 
+    @respx.mock
+    async def test_setup_service_propagates_transient_unwrapped(self):
+        """R10: a Graph 5xx during setup must stay retryable — it reaches the
+        caller as MicrosoftGraphTransientError, never rewrapped as the fatal
+        NodeUserError (Temporal's NON_RETRYABLE_ERROR_TYPES filters by type
+        name, so rewrapping turns one 429/503 into a fail-fast-every-cycle)."""
+        from nodes.microsoft._base import MicrosoftGraphTransientError
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+        )
+        node = MailReceiveNode()
+        with _fresh_token(), pytest.raises(MicrosoftGraphTransientError):
+            await node.setup_service({"folder": "Migración"})
+
 
 class TestResolveMailFolder:
     """resolve_mail_folder: well-known names pass through; human display names
@@ -1059,6 +1075,34 @@ class TestResolveMailFolder:
         request = listing.calls.last.request
         assert request.url.params["$top"] == "100"
         assert request.url.params["$select"] == "id,displayName"
+
+    # --- Red-first tests for the R10 fix (Daniel's review) ---
+    # Contract (decision D-2): transport/rate-limit failures (401/429/5xx)
+    # raise MicrosoftGraphTransientError — NOT NodeUserError — so Temporal's
+    # activity retry policy retries them (NON_RETRYABLE_ERROR_TYPES filters
+    # by type name). Only config/permission errors (400/403) stay fatal.
+
+    @respx.mock
+    async def test_probe_503_raises_transient_not_user_error(self):
+        from nodes.microsoft._base import MicrosoftGraphTransientError, resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+        )
+        with _fresh_token(), pytest.raises(MicrosoftGraphTransientError):
+            await resolve_mail_folder(None, "Migración")
+
+    @respx.mock
+    async def test_probe_400_stays_node_user_error(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(400, json={"error": {"code": "BadRequest"}})
+        )
+        with _fresh_token(), pytest.raises(NodeUserError):
+            await resolve_mail_folder(None, "Migración")
 
 
 # ============================================================================
