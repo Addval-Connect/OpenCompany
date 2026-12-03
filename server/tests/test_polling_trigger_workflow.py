@@ -145,6 +145,41 @@ class TestAsPollActivity:
         assert set(result["seen_ids"]) == {"a", "b", "c"}
 
     @pytest.mark.asyncio
+    async def test_activity_returns_resolved_folder(self):
+        """R9 / decision D-3(i): the activity surfaces the folder id that
+        setup resolved so the workflow can persist it into the next cycle's
+        params. Pre-fix the resolved write was discarded every cycle
+        (~1440 wasted mailFolders listings/day per trigger)."""
+        from services.plugin import PollingTriggerNode
+
+        class _TestResolving(PollingTriggerNode, abstract=True):
+            type = "test.resolve"
+            display_name = "TestResolve"
+
+            async def setup_service(self, params):
+                # What msMailReceive.setup_service does via _ensure_resolved_folder.
+                params["folder"] = "FIDMIG"
+                return _FakeService()
+
+            async def fetch_ids(self, service, params):
+                return set()
+
+            async def fetch_detail(self, service, msg_id, params):
+                return {"id": msg_id}
+
+        activity_fn = _TestResolving.as_poll_activity()
+        inner = self._underlying(activity_fn)
+        result = await inner(
+            {
+                "node_id": "n1",
+                "params": {"folder": "Migración"},
+                "seen_ids": [],
+                "baseline_only": True,
+            }
+        )
+        assert result["resolved_folder"] == "FIDMIG"
+
+    @pytest.mark.asyncio
     async def test_subsequent_cycle_emits_only_new(self):
         cls = _make_fake_polling_class("test.diff", current_ids={"a", "b", "c", "d"})
         activity_fn = cls.as_poll_activity()
@@ -657,6 +692,67 @@ class TestPollingTriggerWorkflowBody:
         assert error_broadcasts, "no error-status broadcast after a failed cycle"
         assert error_broadcasts[0]["node_id"] == "n"
         assert "Mail folder not found" in str(error_broadcasts[0].get("data", {}))
+
+    async def test_resolved_folder_persists_to_next_cycle(self, monkeypatch):
+        """R9 / decision D-3(i): the workflow writes the activity's
+        ``resolved_folder`` into the params used by subsequent cycles (and
+        carries it across continueAsNew via listener_data). Pre-fix every
+        cycle re-resolved the display name — 3 cycles -> 3 mailFolders
+        listings, ~1440 extra Graph calls/day per trigger."""
+        from services.temporal import polling_trigger_workflow as pmod
+        from temporalio import workflow as temporal_workflow
+
+        payloads: list = []
+
+        async def fake_execute_activity(name, payload, **kwargs):
+            if name == "broadcast_trigger_status_activity":
+                return None
+            if name == "load_persisted_workflow_graph_activity":
+                return {"found": False}
+            # Snapshot params: the workflow mutates the shared params dict
+            # on merge, so storing the payload by reference would
+            # retroactively rewrite cycle 1's recorded params.
+            payloads.append({**payload, "params": dict(payload.get("params") or {})})
+            if len(payloads) == 1:
+                return {"events": [], "seen_ids": ["a"], "resolved_folder": "FIDMIG"}
+            return {"events": [], "seen_ids": ["a"]}
+
+        sleep_count = [0]
+
+        async def fake_sleep(td):
+            sleep_count[0] += 1
+            if sleep_count[0] >= 2:
+                raise StopAsyncIteration()
+
+        async def fake_start_child(name, **kwargs):
+            return MagicMock()
+
+        monkeypatch.setattr(temporal_workflow, "execute_activity", fake_execute_activity)
+        monkeypatch.setattr(temporal_workflow, "sleep", fake_sleep)
+        monkeypatch.setattr(temporal_workflow, "start_child_workflow", fake_start_child)
+
+        wf = pmod.PollingTriggerWorkflow()
+        listener_data = {
+            "workflow_id": "wf-1",
+            "trigger_node_id": "n",
+            "node_type": "msMailReceive",
+            "version": 1,
+            "filter_params": {"poll_interval": 5, "folder": "Migración"},
+            "nodes": [{"id": "n", "type": "msMailReceive", "data": {}}],
+            "edges": [],
+            "session_id": "s",
+            "seen_ids": [],
+        }
+
+        with pytest.raises(StopAsyncIteration):
+            await wf.run(listener_data)
+
+        # Cycle 2's payload must carry the resolved id, not the raw name.
+        assert payloads[0]["params"]["folder"] == "Migración"  # baseline: unresolved
+        assert payloads[1]["params"]["folder"] == "FIDMIG"
+        # And the merge lives on listener_data["filter_params"], so a
+        # continueAsNew rollover carries it too.
+        assert listener_data["filter_params"]["folder"] == "FIDMIG"
 
 
 # ---------------------------------------------------------------------------

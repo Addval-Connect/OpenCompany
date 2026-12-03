@@ -13,8 +13,9 @@ isolation by `test_ensure_fresh_token_*` below. Credentials reach the
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import json
@@ -851,6 +852,39 @@ class TestMsMailReceive:
         node = MailReceiveNode()
         with _fresh_token(), pytest.raises(MicrosoftGraphTransientError):
             await node.setup_service({"folder": "Migración"})
+
+    @respx.mock
+    async def test_execute_aborts_visibly_on_resolution_failure(self):
+        """R11: a resolution failure must abort the run with a visible error
+        envelope — with the resolve inside the baseline try, the failure
+        degraded to a warning, seen_ids stayed empty and the loop re-emitted
+        already-delivered messages (valid id) or 404'd every cycle behind a
+        'waiting' status (bad name)."""
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": []})
+        )
+        broadcaster = MagicMock()
+        broadcaster.update_node_status = AsyncMock()
+        node = MailReceiveNode()
+        # Pre-fix the run would reach the poll loop: any fetch_ids call is a
+        # regression signal (the run must abort before waiting).
+        fetch = AsyncMock(side_effect=[RuntimeError("cycle error"), asyncio.CancelledError()])
+        with (
+            patch("services.status_broadcaster.get_status_broadcaster", return_value=broadcaster),
+            patch.object(MailReceiveNode, "fetch_ids", fetch),
+            patch.object(MailReceiveNode, "_clamp_interval", lambda self, raw: 0),
+            _fresh_token(),
+        ):
+            result = await node.execute("n1", {"folder": "Migración"}, MagicMock())
+        assert result["success"] is False
+        assert "Mail folder not found" in result["error"]
+        fetch.assert_not_awaited()  # no poll cycle ever ran
+        broadcaster.update_node_status.assert_awaited_once()  # only the initial "waiting"
 
 
 class TestResolveMailFolder:

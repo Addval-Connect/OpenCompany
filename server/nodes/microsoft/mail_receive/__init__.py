@@ -222,10 +222,14 @@ class MailReceiveNode(PollingTriggerNode):
             )
 
             seen_ids: Set[str] = set()
+            # R11 (Daniel's PR #82 review): resolve BEFORE the try — a
+            # resolution failure (folder not found, transient Graph error)
+            # must abort the run visibly. With the resolve inside the try
+            # the failure degraded to a warning, seen_ids stayed empty and
+            # the loop re-emitted already-delivered messages (valid id) or
+            # 404'd every cycle behind a "waiting" status (bad name).
+            parameters = await self._ensure_resolved_folder(parameters)
             try:
-                # Resolve folder display name (e.g. "Migración") to its ID
-                # before the baseline fetch; the loop reuses the resolved ID.
-                parameters = await self._ensure_resolved_folder(parameters)
                 seen_ids = await self.fetch_ids(parameters, parameters)
                 logger.info(f"[msMailReceive] Baseline: {len(seen_ids)} existing messages")
             except Exception as e:  # noqa: BLE001

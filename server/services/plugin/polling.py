@@ -238,13 +238,19 @@ class PollingTriggerNode(TriggerNode, abstract=True):
                 )
                 raise
 
+            # R9 / decision D-3(i): surface whatever the setup resolved (e.g.
+            # the msMailReceive folder id written back into params) so the
+            # workflow persists it into the next cycle's params instead of
+            # re-resolving the display name on every cycle.
+            resolved_folder = params.get("folder")
+
             current = await instance.fetch_ids(service, params)
 
             if baseline_only:
                 # First call after workflow start: establish the seen
                 # baseline without emitting anything. Matches the
                 # pre-Temporal collector's baseline pass.
-                return {"events": [], "seen_ids": list(current)}
+                return {"events": [], "seen_ids": list(current), "resolved_folder": resolved_folder}
 
             new_ids = current - prior_seen
             events: list[Dict[str, Any]] = []
@@ -283,7 +289,7 @@ class PollingTriggerNode(TriggerNode, abstract=True):
             # set hit ~36K entries in a year — ~1.4MB just for IDs,
             # serialised through Temporal payload on every cycle. Now
             # bounded by the provider's natural window size.
-            return {"events": events, "seen_ids": list(current)}
+            return {"events": events, "seen_ids": list(current), "resolved_folder": resolved_folder}
 
         return _poll_cycle_activity
 

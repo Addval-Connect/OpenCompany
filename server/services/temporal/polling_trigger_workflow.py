@@ -217,6 +217,16 @@ class PollingTriggerWorkflow:
             seen_ids = set(result.get("seen_ids") or [])
             events = result.get("events") or []
 
+            # R9 / decision D-3(i): persist the folder id the activity
+            # resolved so the next cycle doesn't pay the listing round-trip
+            # again. ``params`` IS ``listener_data["filter_params"]``, so the
+            # merge also rides across continueAsNew. Pre-fix the resolved
+            # write was discarded every cycle (~1440 extra Graph calls/day
+            # per trigger at the default 60s interval).
+            resolved = result.get("resolved_folder")
+            if resolved:
+                params["folder"] = resolved
+
             for event in events:
                 event_id = event.get("id")
                 if not event_id or event_id in self._seen_event_ids:
