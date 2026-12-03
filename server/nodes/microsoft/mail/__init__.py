@@ -6,7 +6,7 @@ Operations (dispatched off ``params.operation``):
 - search               -> GET  /me/messages?$search="..."
 - reply                -> POST /me/messages/{id}/reply|replyAll
                           (plain-text comment, or a message object with an
-                          HTML/RTF body, attachments, and recipient overrides)
+                          HTML body, attachments, and recipient overrides)
 - list_attachments     -> GET  /me/messages/{id}/attachments?$select=... (metadata only)
 - download_attachments -> GET  /me/messages/{id}/attachments (base64 contentBytes ->
                           workspace files); pairs with the documentParser node for text.
@@ -217,6 +217,36 @@ async def _read_attachment_for_send(path_str: str, ctx: NodeContext) -> dict:
     }
 
 
+async def _attachment_objects(paths, ctx: NodeContext, *, body_length: int = 0) -> list:
+    """Read + validate every attachment for ONE outgoing message.
+
+    Shared by ``_send`` and ``_reply`` so the two operations cannot drift
+    (R7, Daniel's PR #82 review). Graph's inline ceiling is on the TOTAL
+    message — and a reply embeds the original body — so the limit is
+    enforced per-file (in ``_read_attachment_for_send``) AND per-message
+    here; exceeding it otherwise surfaces as an opaque Graph 4xx far from
+    the cause.
+
+    Raises:
+        NodeUserError: on a missing/oversized file, or when the total
+            message payload (body + attachments) exceeds the limit.
+    """
+    attachments: list = []
+    total_bytes = body_length
+    for path_str in paths:
+        obj = await _read_attachment_for_send(path_str, ctx)
+        total_bytes += len(base64.b64decode(obj["contentBytes"]))
+        attachments.append(obj)
+    if total_bytes > _GRAPH_INLINE_ATTACHMENT_LIMIT:
+        names = ", ".join(a["name"] for a in attachments)
+        raise NodeUserError(
+            f"Total message payload is {total_bytes:,} bytes (body + attachments: {names}), which exceeds the "
+            "4 MB Graph inline message limit. Remove an attachment, reduce file sizes, or use the "
+            "upload-session API for larger files."
+        )
+    return attachments
+
+
 def _summarize(msg: dict) -> dict:
     """Compact a Graph message resource into a flat summary dict."""
     sender = (msg.get("from") or {}).get("emailAddress") or {}
@@ -310,10 +340,7 @@ class MailNode(ActionNode):
             message["bccRecipients"] = _recipients(params.bcc)
 
         if params.attachments:
-            attachment_objects = []
-            for path_str in params.attachments:
-                attachment_objects.append(await _read_attachment_for_send(path_str, ctx))
-            message["attachments"] = attachment_objects
+            message["attachments"] = await _attachment_objects(params.attachments, ctx)
 
         await graph_request(
             ctx,
@@ -398,7 +425,7 @@ class MailNode(ActionNode):
             raise NodeUserError("reply_message_id is required")
         # Graph accepts either a plain-text `comment` OR a `message` object with
         # a body — never both (400 Bad Request). A `message` object is also how
-        # a reply carries an HTML/RTF body, attachments, or recipient overrides.
+        # a reply carries an HTML body, attachments, or recipient overrides.
         has_body = bool(params.body)
         if has_body and params.comment:
             raise NodeUserError(
@@ -425,9 +452,10 @@ class MailNode(ActionNode):
         elif params.cc:
             message["ccRecipients"] = _recipients(params.cc)
         if params.attachments:
-            message["attachments"] = [
-                await _read_attachment_for_send(p, ctx) for p in params.attachments
-            ]
+            # A reply embeds the original body — it counts toward the total.
+            message["attachments"] = await _attachment_objects(
+                params.attachments, ctx, body_length=len(params.body or "")
+            )
 
         payload: dict = {}
         if message:

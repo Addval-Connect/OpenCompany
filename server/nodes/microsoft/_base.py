@@ -20,6 +20,7 @@ from urllib.parse import quote
 import httpx
 
 from core.logging import get_logger
+from core.namespace_context import get_active_namespace
 from services.plugin import NodeUserError
 from services.pricing import get_pricing_service
 
@@ -255,9 +256,13 @@ async def _probe_mail_folder(base: str, folder: str, *, user_id: str) -> bool:
 async def resolve_mail_folder(
     mailbox: Optional[str],
     folder: str,
-    user_id: str = "owner",
+    user_id: Optional[str] = None,
 ) -> str:
     """Resolve a mail folder reference to its Graph folder ID (ctx-free helper).
+
+    ``user_id`` defaults to the active namespace (R2, Daniel's PR #82
+    review): ``"owner"`` is a principal, never a namespace — a forgotten
+    argument must not silently read another tenant's credential store.
 
     ``folder`` may be:
     - a well-known name (all 17 documented names, inbox/archive/...) ->
@@ -282,6 +287,9 @@ async def resolve_mail_folder(
     name = (folder or "").strip()
     if not name:
         return "inbox"
+    # R2: "owner" is a principal (auth), never a namespace — default to the
+    # active namespace so a forgotten argument can't cross tenants.
+    user_id = user_id or get_active_namespace()
     if name.lower() in _WELL_KNOWN_FOLDERS:
         return name.lower()
 

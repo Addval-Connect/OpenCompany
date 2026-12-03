@@ -84,6 +84,70 @@ class TestMsMailSend:
         assert "recipient" in result["error"].lower()
 
 
+class TestAttachmentTotalMessageLimit:
+    """R7 (Daniel's PR #82 review): Graph's inline ceiling is on the TOTAL
+    message — not per file — and a reply embeds the original body. Two files
+    each under the per-file cap must fail with a clear total-payload error,
+    not an opaque Graph 4xx far from the cause."""
+
+    @respx.mock
+    async def test_send_total_payload_exceeds_limit(self, harness, tmp_path):
+        import nodes.microsoft.mail as mail_module
+
+        f1 = tmp_path / "a.bin"
+        f1.write_bytes(b"x" * 600)
+        f2 = tmp_path / "b.bin"
+        f2.write_bytes(b"y" * 600)
+        route = respx.post(f"{GRAPH}/me/sendMail").mock(return_value=httpx.Response(202))
+        with (
+            patch.object(mail_module, "_GRAPH_INLINE_ATTACHMENT_LIMIT", 1000),
+            _no_refresh(),
+            patched_container(auth_oauth_tokens=_OWNER_TOKENS),
+            patched_pricing(),
+        ):
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "send",
+                    "to": "alice@contoso.com",
+                    "subject": "s",
+                    "body": "see attachments",
+                    "attachments": [str(f1), str(f2)],
+                },
+            )
+        harness.assert_envelope(result, success=False)
+        assert "Total message payload" in result["error"]
+        assert not route.called  # rejected locally, never sent to Graph
+
+    @respx.mock
+    async def test_reply_total_payload_counts_body(self, harness, tmp_path):
+        """The reply's embedded original body counts toward the total."""
+        import nodes.microsoft.mail as mail_module
+
+        f1 = tmp_path / "a.bin"
+        f1.write_bytes(b"x" * 900)
+        route = respx.post(f"{GRAPH}/me/messages/M1/reply").mock(return_value=httpx.Response(202))
+        with (
+            patch.object(mail_module, "_GRAPH_INLINE_ATTACHMENT_LIMIT", 1000),
+            _no_refresh(),
+            patched_container(auth_oauth_tokens=_OWNER_TOKENS),
+            patched_pricing(),
+        ):
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "M1",
+                    "body": "<html>" + "z" * 200 + "</html>",
+                    "body_type": "html",
+                    "attachments": [str(f1)],
+                },
+            )
+        harness.assert_envelope(result, success=False)
+        assert "Total message payload" in result["error"]
+        assert not route.called
+
+
 class TestMsMailSearch:
     @respx.mock
     async def test_search_uses_search_param(self, harness):
@@ -139,14 +203,17 @@ class TestMsMailReply:
 
     @respx.mock
     async def test_reply_all_uses_replyall_endpoint(self, harness):
-        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
+        route = respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
         with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
             result = await harness.execute(
                 "msMail",
                 {"operation": "reply", "reply_message_id": "AAA", "comment": "Thanks all!", "reply_all": True},
             )
         harness.assert_envelope(result, success=True)
-        assert respx.calls.last.request.content is not None
+        # R12 (Daniel's PR #82 review): restore the endpoint + body asserts
+        # this test lost — it must pin the replyAll endpoint AND the payload.
+        assert route.called
+        assert json.loads(route.calls.last.request.content) == {"comment": "Thanks all!"}
 
     @respx.mock
     async def test_reply_html_body_posts_message_object(self, harness):
@@ -1137,6 +1204,29 @@ class TestResolveMailFolder:
         )
         with _fresh_token(), pytest.raises(NodeUserError):
             await resolve_mail_folder(None, "Migración")
+
+    @respx.mock
+    async def test_resolve_uses_active_namespace_as_user_id(self):
+        """R2 (Daniel's PR #82 review): the user_id default must be the
+        active namespace, never "owner" — "owner" is a principal (auth only),
+        not a namespace; a forgotten argument must not silently read another
+        tenant's credential store (the msMailReceive 401 incident class)."""
+        from nodes.microsoft import _base as ms_base
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID2", "displayName": "MIGRACIÓN"}]})
+        )
+        token = AsyncMock(return_value="tok_ms")
+        with (
+            patch.object(ms_base, "ensure_fresh_microsoft_token", token),
+            patch.object(ms_base, "get_active_namespace", return_value="ns-test-1"),
+        ):
+            resolved = await ms_base.resolve_mail_folder(None, "Migración")
+        assert resolved == "FID2"
+        token.assert_awaited_with("ns-test-1")
 
 
 # ============================================================================
