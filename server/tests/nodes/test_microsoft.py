@@ -837,6 +837,148 @@ class TestMsMailReceive:
         assert "$defs" not in schema and "definitions" not in schema
 
 
+class TestResolveMailFolder:
+    """resolve_mail_folder: well-known names pass through; human display names
+    (e.g. the shared-mailbox 'Migración' folder) resolve via mailFolders listing.
+
+    Ported from commit 83cb7de1 (correo-v2-repo lineage, 'deuda de #75') —
+    these never reached the PR branch, which Daniel correctly reviewed as
+    zero-coverage. They pin behaviour that already works; the id-passthrough
+    and idempotency tests below pin what doesn't (yet).
+    """
+
+    @respx.mock
+    async def test_well_known_name_passthrough_without_listing(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        route = respx.get(f"{GRAPH}/me/mailFolders").mock(return_value=httpx.Response(200, json={"value": []}))
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "inbox")
+        assert resolved == "inbox"
+        assert not route.called
+
+    @respx.mock
+    async def test_display_name_resolves_case_insensitive(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        # D-1(b): the id probe 404s ("not an id") before the listing runs.
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(
+                200,
+                json={"value": [
+                    {"id": "FID1", "displayName": "Bandeja de entrada"},
+                    {"id": "FID2", "displayName": "MIGRACIÓN"},
+                ]},
+            )
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "Migración")
+        assert resolved == "FID2"
+
+    @respx.mock
+    async def test_unknown_folder_raises_node_user_error(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID1", "displayName": "Otros"}]})
+        )
+        with _fresh_token(), pytest.raises(NodeUserError) as exc:
+            await resolve_mail_folder(None, "Migración")
+        assert "Migración" in str(exc.value)
+
+    async def test_empty_folder_defaults_to_inbox(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        assert await resolve_mail_folder(None, "") == "inbox"
+
+    @respx.mock
+    async def test_mail_receive_resolves_display_folder_on_setup(self):
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FIDMIG", "displayName": "Migración"}]})
+        )
+        node = MailReceiveNode()
+        params = {"folder": "Migración", "only_unread": True}
+        with _fresh_token():
+            await node.setup_service(params)
+        assert params["folder"] == "FIDMIG"
+
+    # --- Red-first tests for the R5/R4 fix (Daniel's review, 2026-11-18) ---
+    # Contract (decision D-1(b)): a value that is not a well-known name is
+    # probed as a raw Graph folder id first (GET mailFolders/{value}); on 404
+    # it falls back to the displayName listing. Resolution must be idempotent
+    # (a resolved id re-resolves to itself) and a matched row without an id
+    # must raise, not silently return the display name (R4).
+
+    @respx.mock
+    async def test_explicit_folder_id_passthrough(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        fid = "AQMkADAwATM0ZmYtZGNjMy00ZTdlLThkNGUtMDMAQAAM1rHk"
+        probe = respx.get(f"{GRAPH}/me/mailFolders/{fid}").mock(
+            return_value=httpx.Response(200, json={"id": fid, "displayName": "Archivo antiguo"})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": []})
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, fid)
+        assert resolved == fid
+        assert probe.called
+        assert not listing.called  # a raw id must not pay the listing round-trip
+
+    @respx.mock
+    async def test_double_resolution_is_idempotent(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        fid = "FIDMIG"
+        probe_migracion = respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        probe_fid = respx.get(f"{GRAPH}/me/mailFolders/{fid}").mock(
+            return_value=httpx.Response(200, json={"id": fid, "displayName": "Migración"})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": fid, "displayName": "Migración"}]})
+        )
+        with _fresh_token():
+            first = await resolve_mail_folder(None, "Migración")
+            second = await resolve_mail_folder(None, first)
+        assert first == fid
+        assert second == fid  # re-resolving the resolved id returns itself
+        assert probe_migracion.called
+        assert probe_fid.called
+        assert listing.call_count == 1  # the second pass must not list again
+
+    @respx.mock
+    async def test_matched_folder_without_id_raises(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"displayName": "Migración"}]})  # row without "id"
+        )
+        with _fresh_token(), pytest.raises(NodeUserError) as exc:
+            await resolve_mail_folder(None, "Migración")
+        assert "Migración" in str(exc.value)
+
+
 # ============================================================================
 # msMail attachments (list + download)
 # ============================================================================

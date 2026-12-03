@@ -15,6 +15,7 @@ and retries once on 401/403.
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -124,6 +125,30 @@ async def graph_get_raw(
     Raises:
         NodeUserError: on a non-2xx Graph response.
     """
+    response = await _graph_get_response(path, params=params, user_id=user_id)
+    if response.status_code >= 400:
+        raise NodeUserError(_format_graph_error(response))
+    if not response.content:
+        return {}
+    try:
+        return response.json()
+    except (ValueError, httpx.DecodingError):
+        return {}
+
+
+async def _graph_get_response(
+    path: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    user_id: str = "owner",
+) -> httpx.Response:
+    """Authed Graph GET returning the raw ``httpx.Response``.
+
+    Shared by :func:`graph_get_raw` (which turns non-2xx into
+    ``NodeUserError``) and the folder probe (which must treat a 404 as
+    "not a folder id" instead of raising). Carries the deploy-restart
+    401 story: one forced token refresh + retry.
+    """
     token = await ensure_fresh_microsoft_token(user_id)
     url = path if path.startswith("http") else f"{GRAPH_BASE_URL}{path}"
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -134,14 +159,7 @@ async def graph_get_raw(
         token = await force_refresh_microsoft_token(user_id)
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(url, params=params, headers={"Authorization": f"Bearer {token}"})
-    if response.status_code >= 400:
-        raise NodeUserError(_format_graph_error(response))
-    if not response.content:
-        return {}
-    try:
-        return response.json()
-    except (ValueError, httpx.DecodingError):
-        return {}
+    return response
 
 
 async def mark_message_read_raw(message_id: str, *, mailbox: Optional[str] = None, user_id: str = "owner") -> None:
@@ -185,36 +203,61 @@ _WELL_KNOWN_FOLDERS = {
 }
 
 
+async def _probe_mail_folder(base: str, folder: str, *, user_id: str) -> bool:
+    """Return True when ``folder`` is a live Graph folder id under ``base``.
+
+    D-1(b): a non-well-known ``folder`` value is probed as a raw folder id
+    first (``GET mailFolders/{folder}``); only a 404 means "not an id" and
+    falls through to the displayName listing. Any other non-2xx response is
+    a genuine Graph failure and keeps raising.
+    """
+    response = await _graph_get_response(f"{base}/mailFolders/{quote(folder, safe='')}", user_id=user_id)
+    if response.status_code == 200:
+        return True
+    if response.status_code == 404:
+        return False
+    raise NodeUserError(_format_graph_error(response))
+
+
 async def resolve_mail_folder(
     mailbox: Optional[str],
     folder: str,
     user_id: str = "owner",
 ) -> str:
-    """Resolve a mail folder name to its Graph folder ID (ctx-free helper).
+    """Resolve a mail folder reference to its Graph folder ID (ctx-free helper).
 
     ``folder`` may be:
     - a well-known name (inbox, archive, ...) -> returned verbatim;
-    - an explicit Graph folder id -> returned verbatim;
-    - a human folder display name (e.g. ``Migración``) -> resolved by
-      listing the mailbox's mail folders and matching ``displayName``
-      case-insensitively.
+    - an explicit Graph folder id -> probed via ``GET mailFolders/{id}`` and
+      returned verbatim;
+    - a human folder display name (e.g. ``Migración``) -> when the probe
+      404s, resolved by listing the mailbox's mail folders and matching
+      ``displayName`` case-insensitively.
 
-    Raises NodeUserError when the folder cannot be found.
+    Resolution is idempotent: the id this function returns re-resolves to
+    itself (``setup_service`` writes it back into params, and a second pass
+    over that dict hits the probe, not the listing).
+
+    Raises:
+        NodeUserError: when the folder cannot be found or the value is not a
+            usable single-segment folder reference.
     """
-    from services.plugin import NodeUserError
-
     name = (folder or "").strip()
     if not name:
         return "inbox"
     if name.lower() in _WELL_KNOWN_FOLDERS:
         return name.lower()
 
-    # Graph folder ids are long base64-ish strings; a value that already
-    # contains a '/' is impossible (would break the URL) so reject it early.
+    # A value containing '/' can never be a single folder path segment.
     if "/" in name:
         raise NodeUserError(f"Invalid folder reference: {name!r}")
 
     base = mailbox_base(mailbox)
+
+    # D-1(b): probe as a raw id first; a display name 404s and falls through.
+    if await _probe_mail_folder(base, name, user_id=user_id):
+        return name
+
     data = await graph_get_raw(f"{base}/mailFolders?$top=100", user_id=user_id)
     folders = data.get("value") if isinstance(data, dict) else None
     for item in folders or []:
@@ -222,7 +265,12 @@ async def resolve_mail_folder(
             continue
         display = (item.get("displayName") or "").strip().lower()
         if display == name.lower():
-            return item.get("id") or name
+            # R4: a matched row without an id must not silently return the
+            # display name (that value would 404 far from the cause); keep
+            # scanning and raise not-found below if no row carries an id.
+            item_id = (item.get("id") or "").strip()
+            if item_id:
+                return item_id
     raise NodeUserError(f"Mail folder not found: {name!r}")
 
 
