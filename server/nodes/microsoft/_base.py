@@ -15,10 +15,12 @@ and retries once on 401/403.
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 import httpx
 
 from core.logging import get_logger
+from core.namespace_context import get_active_namespace
 from services.plugin import NodeUserError
 from services.pricing import get_pricing_service
 
@@ -27,6 +29,18 @@ from ._auth_helper import ensure_fresh_microsoft_token, force_refresh_microsoft_
 logger = get_logger(__name__)
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
+
+
+class MicrosoftGraphTransientError(Exception):
+    """A transient Graph failure (401-after-refresh, 429, 5xx).
+
+    Deliberately NOT a ``NodeUserError``: Temporal's activity retry policy
+    filters non-retryable errors by type name
+    (``NON_RETRYABLE_ERROR_TYPES``), so keeping this a plain ``Exception``
+    preserves the retries a rate limit or brief outage needs. Configuration
+    and permission problems keep raising ``NodeUserError`` (fatal,
+    user-correctable). See PR #82 review comment R10 / decision D-2.
+    """
 
 
 def mailbox_base(mailbox: Optional[str] = None) -> str:
@@ -124,6 +138,30 @@ async def graph_get_raw(
     Raises:
         NodeUserError: on a non-2xx Graph response.
     """
+    response = await _graph_get_response(path, params=params, user_id=user_id)
+    if response.status_code >= 400:
+        raise NodeUserError(_format_graph_error(response))
+    if not response.content:
+        return {}
+    try:
+        return response.json()
+    except (ValueError, httpx.DecodingError):
+        return {}
+
+
+async def _graph_get_response(
+    path: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    user_id: str = "owner",
+) -> httpx.Response:
+    """Authed Graph GET returning the raw ``httpx.Response``.
+
+    Shared by :func:`graph_get_raw` (which turns non-2xx into
+    ``NodeUserError``) and the folder probe (which must treat a 404 as
+    "not a folder id" instead of raising). Carries the deploy-restart
+    401 story: one forced token refresh + retry.
+    """
     token = await ensure_fresh_microsoft_token(user_id)
     url = path if path.startswith("http") else f"{GRAPH_BASE_URL}{path}"
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -134,14 +172,7 @@ async def graph_get_raw(
         token = await force_refresh_microsoft_token(user_id)
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(url, params=params, headers={"Authorization": f"Bearer {token}"})
-    if response.status_code >= 400:
-        raise NodeUserError(_format_graph_error(response))
-    if not response.content:
-        return {}
-    try:
-        return response.json()
-    except (ValueError, httpx.DecodingError):
-        return {}
+    return response
 
 
 async def mark_message_read_raw(message_id: str, *, mailbox: Optional[str] = None, user_id: str = "owner") -> None:
@@ -170,6 +201,131 @@ def _format_graph_error(response: httpx.Response) -> str:
             if detail:
                 return f"Microsoft Graph error ({response.status_code}): {detail}"
     return f"Microsoft Graph request failed with HTTP {response.status_code}"
+
+
+# Well-known folder names Graph accepts directly in the mailFolders/{id} path
+# segment — the full documented set of 17 (R1: the first cut listed only seven
+# and the missing ten regressed to the scan path). Anything else must be
+# resolved to a real folder id first.
+_WELL_KNOWN_FOLDERS = {
+    "inbox",
+    "archive",
+    "drafts",
+    "sentitems",
+    "deleteditems",
+    "junkemail",
+    "outbox",
+    "clutter",
+    "conflicts",
+    "conversationhistory",
+    "localfailures",
+    "msgfolderroot",
+    "recoverableitemsdeletions",
+    "scheduled",
+    "searchfolders",
+    "serverfailures",
+    "syncissues",
+}
+
+# Safety cap on @odata.nextLink pages followed by the displayName listing
+# (R3): 50 pages x 100 folders = 5,000 top-level folders, far beyond any real
+# mailbox, while a corrupted (self-referential) nextLink can never hang the
+# trigger. Subfolders (childFolders) are out of scope by design.
+_MAX_LISTING_PAGES = 50
+
+
+async def _probe_mail_folder(base: str, folder: str, *, user_id: str) -> bool:
+    """Return True when ``folder`` is a live Graph folder id under ``base``.
+
+    D-1(b): a non-well-known ``folder`` value is probed as a raw folder id
+    first (``GET mailFolders/{folder}``); only a 404 means "not an id" and
+    falls through to the displayName listing. 401/429/5xx raise
+    :class:`MicrosoftGraphTransientError` (retryable); other non-2xx
+    responses (400/403) raise ``NodeUserError`` (configuration).
+    """
+    response = await _graph_get_response(f"{base}/mailFolders/{quote(folder, safe='')}", user_id=user_id)
+    if response.status_code == 200:
+        return True
+    if response.status_code == 404:
+        return False
+    if response.status_code in (401, 408, 429) or response.status_code >= 500:
+        raise MicrosoftGraphTransientError(_format_graph_error(response))
+    raise NodeUserError(_format_graph_error(response))
+
+
+async def resolve_mail_folder(
+    mailbox: Optional[str],
+    folder: str,
+    user_id: Optional[str] = None,
+) -> str:
+    """Resolve a mail folder reference to its Graph folder ID (ctx-free helper).
+
+    ``user_id`` defaults to the active namespace (R2, Daniel's PR #82
+    review): ``"owner"`` is a principal, never a namespace — a forgotten
+    argument must not silently read another tenant's credential store.
+
+    ``folder`` may be:
+    - a well-known name (all 17 documented names, inbox/archive/...) ->
+      returned verbatim, without any Graph call;
+    - an explicit Graph folder id -> probed via ``GET mailFolders/{id}`` and
+      returned verbatim;
+    - a human folder display name (e.g. ``Migración``) -> when the probe
+      404s, resolved by listing the mailbox's top-level mail folders and
+      matching ``displayName`` case-insensitively. The listing requests
+      ``$top=100, $select=id,displayName`` and follows ``@odata.nextLink``
+      up to ``_MAX_LISTING_PAGES`` pages. Nested folders (``childFolders``)
+      are out of scope by design.
+
+    Resolution is idempotent: the id this function returns re-resolves to
+    itself (``setup_service`` writes it back into params, and a second pass
+    over that dict hits the probe, not the listing).
+
+    Raises:
+        NodeUserError: when the folder cannot be found or the value is not a
+            usable single-segment folder reference.
+    """
+    name = (folder or "").strip()
+    if not name:
+        return "inbox"
+    # R2: "owner" is a principal (auth), never a namespace — default to the
+    # active namespace so a forgotten argument can't cross tenants.
+    user_id = user_id or get_active_namespace()
+    if name.lower() in _WELL_KNOWN_FOLDERS:
+        return name.lower()
+
+    # A value containing '/' can never be a single folder path segment.
+    if "/" in name:
+        raise NodeUserError(f"Invalid folder reference: {name!r}")
+
+    base = mailbox_base(mailbox)
+
+    # D-1(b): probe as a raw id first; a display name 404s and falls through.
+    if await _probe_mail_folder(base, name, user_id=user_id):
+        return name
+
+    # R3: search every page of the listing, not just the first 100 folders.
+    url: Optional[str] = f"{base}/mailFolders"
+    params: Optional[Dict[str, Any]] = {"$top": "100", "$select": "id,displayName"}
+    for _ in range(_MAX_LISTING_PAGES):
+        data = await graph_get_raw(url, params=params, user_id=user_id)
+        for item in (data.get("value") or []) if isinstance(data, dict) else []:
+            if not isinstance(item, dict):
+                continue
+            display = (item.get("displayName") or "").strip().lower()
+            if display == name.lower():
+                # R4: a matched row without an id must not silently return the
+                # display name (that value would 404 far from the cause); keep
+                # scanning and raise not-found below if no row carries an id.
+                item_id = (item.get("id") or "").strip()
+                if item_id:
+                    return item_id
+        next_link = data.get("@odata.nextLink") if isinstance(data, dict) else None
+        if not next_link:
+            break
+        # nextLink is an absolute URL that already carries its own query.
+        url = next_link
+        params = None
+    raise NodeUserError(f"Mail folder not found: {name!r}")
 
 
 def write_attachment_bytes(payload, *, ctx, filename, mime_type=None):

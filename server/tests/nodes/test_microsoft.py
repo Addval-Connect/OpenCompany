@@ -13,8 +13,10 @@ isolation by `test_ensure_fresh_token_*` below. Credentials reach the
 
 from __future__ import annotations
 
+import asyncio
+import json
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -82,6 +84,70 @@ class TestMsMailSend:
         assert "recipient" in result["error"].lower()
 
 
+class TestAttachmentTotalMessageLimit:
+    """R7 (Daniel's PR #82 review): Graph's inline ceiling is on the TOTAL
+    message — not per file — and a reply embeds the original body. Two files
+    each under the per-file cap must fail with a clear total-payload error,
+    not an opaque Graph 4xx far from the cause."""
+
+    @respx.mock
+    async def test_send_total_payload_exceeds_limit(self, harness, tmp_path):
+        import nodes.microsoft.mail as mail_module
+
+        f1 = tmp_path / "a.bin"
+        f1.write_bytes(b"x" * 600)
+        f2 = tmp_path / "b.bin"
+        f2.write_bytes(b"y" * 600)
+        route = respx.post(f"{GRAPH}/me/sendMail").mock(return_value=httpx.Response(202))
+        with (
+            patch.object(mail_module, "_GRAPH_INLINE_ATTACHMENT_LIMIT", 1000),
+            _no_refresh(),
+            patched_container(auth_oauth_tokens=_OWNER_TOKENS),
+            patched_pricing(),
+        ):
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "send",
+                    "to": "alice@contoso.com",
+                    "subject": "s",
+                    "body": "see attachments",
+                    "attachments": [str(f1), str(f2)],
+                },
+            )
+        harness.assert_envelope(result, success=False)
+        assert "Total message payload" in result["error"]
+        assert not route.called  # rejected locally, never sent to Graph
+
+    @respx.mock
+    async def test_reply_total_payload_counts_body(self, harness, tmp_path):
+        """The reply's embedded original body counts toward the total."""
+        import nodes.microsoft.mail as mail_module
+
+        f1 = tmp_path / "a.bin"
+        f1.write_bytes(b"x" * 900)
+        route = respx.post(f"{GRAPH}/me/messages/M1/reply").mock(return_value=httpx.Response(202))
+        with (
+            patch.object(mail_module, "_GRAPH_INLINE_ATTACHMENT_LIMIT", 1000),
+            _no_refresh(),
+            patched_container(auth_oauth_tokens=_OWNER_TOKENS),
+            patched_pricing(),
+        ):
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "M1",
+                    "body": "<html>" + "z" * 200 + "</html>",
+                    "body_type": "html",
+                    "attachments": [str(f1)],
+                },
+            )
+        harness.assert_envelope(result, success=False)
+        assert "Total message payload" in result["error"]
+        assert not route.called
+
+
 class TestMsMailSearch:
     @respx.mock
     async def test_search_uses_search_param(self, harness):
@@ -144,7 +210,145 @@ class TestMsMailReply:
                 {"operation": "reply", "reply_message_id": "AAA", "comment": "Thanks all!", "reply_all": True},
             )
         harness.assert_envelope(result, success=True)
+        # R12 (Daniel's PR #82 review): restore the endpoint + body asserts
+        # this test lost — it must pin the replyAll endpoint AND the payload.
         assert route.called
+        assert json.loads(route.calls.last.request.content) == {"comment": "Thanks all!"}
+
+    @respx.mock
+    async def test_reply_html_body_posts_message_object(self, harness):
+        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "AAA",
+                    "body": "<p style=\"font-family:Segoe UI;\">Respuesta con formato.</p>",
+                    "body_type": "html",
+                    "reply_all": True,
+                },
+            )
+        harness.assert_envelope(result, success=True)
+        assert result["result"]["replied"] is True
+        payload = json.loads(respx.calls.last.request.content)
+        assert "comment" not in payload
+        assert payload["message"]["body"]["contentType"] == "HTML"
+        assert payload["message"]["body"]["content"].startswith("<p")
+
+    @respx.mock
+    async def test_reply_plain_body_uses_text_content(self, harness):
+        respx.post(f"{GRAPH}/me/messages/AAA/reply").mock(return_value=httpx.Response(202))
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {"operation": "reply", "reply_message_id": "AAA", "body": "respuesta simple"},
+            )
+        harness.assert_envelope(result, success=True)
+        payload = json.loads(respx.calls.last.request.content)
+        assert payload["message"]["body"]["contentType"] == "Text"
+
+    @respx.mock
+    async def test_reply_body_and_comment_rejected(self, harness):
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "AAA",
+                    "comment": "texto",
+                    "body": "<p>html</p>",
+                    "body_type": "html",
+                },
+            )
+        harness.assert_envelope(result, success=False)
+        assert "not both" in result["error"].lower()
+
+    async def test_reply_without_comment_or_body_rejected(self, harness):
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute("msMail", {"operation": "reply", "reply_message_id": "AAA"})
+        harness.assert_envelope(result, success=False)
+        assert "comment" in result["error"].lower()
+
+    @pytest.mark.parametrize(
+        ("reply_mode", "extra_params"),
+        [
+            ("comment", {"comment": "Adjunto el reporte."}),
+            ("body", {"body_type": "html", "body": "<p>Adjunto el reporte.</p>"}),
+        ],
+        ids=["comment", "html-body"],
+    )
+    @respx.mock
+    async def test_reply_attachments_post_file_attachment(self, harness, tmp_path, reply_mode, extra_params):
+        """One test for both reply payload modes (D4 nit: the html-body
+        variant used to duplicate the comment variant character for
+        character)."""
+        pdf = tmp_path / "reporte.pdf"
+        pdf.write_bytes(b"%PDF-1.4 test")
+        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "AAA",
+                    "attachments": [str(pdf)],
+                    "reply_all": True,
+                    **extra_params,
+                },
+            )
+        harness.assert_envelope(result, success=True)
+        assert result["result"]["attachments_sent"] == 1
+        payload = json.loads(respx.calls.last.request.content)
+        if reply_mode == "comment":
+            assert payload["comment"] == "Adjunto el reporte."
+        else:
+            assert "comment" not in payload
+            assert payload["message"]["body"]["content"] == "<p>Adjunto el reporte.</p>"
+        att = payload["message"]["attachments"]
+        assert att[0]["@odata.type"] == "#microsoft.graph.fileAttachment"
+        assert att[0]["name"] == "reporte.pdf"
+
+    @respx.mock
+    async def test_reply_to_override_sets_recipients_and_clears_cc(self, harness):
+        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "AAA",
+                    "comment": "solo al consultor",
+                    "reply_all": True,
+                    "to": "consultor@contoso.com",
+                },
+            )
+        harness.assert_envelope(result, success=True)
+        payload = json.loads(respx.calls.last.request.content)
+        msg = payload["message"]
+        assert [r["emailAddress"]["address"] for r in msg["toRecipients"]] == ["consultor@contoso.com"]
+        assert msg["ccRecipients"] == []
+
+    @respx.mock
+    async def test_reply_to_and_cc_override(self, harness):
+        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
+        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
+            result = await harness.execute(
+                "msMail",
+                {
+                    "operation": "reply",
+                    "reply_message_id": "AAA",
+                    "comment": "con copia",
+                    "reply_all": True,
+                    "to": "consultor@contoso.com",
+                    "cc": "lead@contoso.com",
+                },
+            )
+        harness.assert_envelope(result, success=True)
+        payload = json.loads(respx.calls.last.request.content)
+        msg = payload["message"]
+        assert [r["emailAddress"]["address"] for r in msg["toRecipients"]] == ["consultor@contoso.com"]
+        assert [r["emailAddress"]["address"] for r in msg["ccRecipients"]] == ["lead@contoso.com"]
 
 
 class TestMsMailGraphError:
@@ -690,6 +894,330 @@ class TestMsMailReceive:
 
         schema = MailReceiveParams.model_json_schema()
         assert "$defs" not in schema and "definitions" not in schema
+
+    @respx.mock
+    async def test_setup_service_propagates_transient_unwrapped(self):
+        """R10: a Graph 5xx during setup must stay retryable — it reaches the
+        caller as MicrosoftGraphTransientError, never rewrapped as the fatal
+        NodeUserError (Temporal's NON_RETRYABLE_ERROR_TYPES filters by type
+        name, so rewrapping turns one 429/503 into a fail-fast-every-cycle)."""
+        from nodes.microsoft._base import MicrosoftGraphTransientError
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+        )
+        node = MailReceiveNode()
+        with _fresh_token(), pytest.raises(MicrosoftGraphTransientError):
+            await node.setup_service({"folder": "Migración"})
+
+    @respx.mock
+    async def test_execute_aborts_visibly_on_resolution_failure(self):
+        """R11: a resolution failure must abort the run with a visible error
+        envelope — with the resolve inside the baseline try, the failure
+        degraded to a warning, seen_ids stayed empty and the loop re-emitted
+        already-delivered messages (valid id) or 404'd every cycle behind a
+        'waiting' status (bad name)."""
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": []})
+        )
+        broadcaster = MagicMock()
+        broadcaster.update_node_status = AsyncMock()
+        node = MailReceiveNode()
+        # Pre-fix the run would reach the poll loop: any fetch_ids call is a
+        # regression signal (the run must abort before waiting).
+        fetch = AsyncMock(side_effect=[RuntimeError("cycle error"), asyncio.CancelledError()])
+        with (
+            patch("services.status_broadcaster.get_status_broadcaster", return_value=broadcaster),
+            patch.object(MailReceiveNode, "fetch_ids", fetch),
+            patch.object(MailReceiveNode, "_clamp_interval", lambda self, raw: 0),
+            _fresh_token(),
+        ):
+            result = await node.execute("n1", {"folder": "Migración"}, MagicMock())
+        assert result["success"] is False
+        assert "Mail folder not found" in result["error"]
+        fetch.assert_not_awaited()  # no poll cycle ever ran
+        broadcaster.update_node_status.assert_awaited_once()  # only the initial "waiting"
+
+
+class TestResolveMailFolder:
+    """resolve_mail_folder: well-known names pass through; human display names
+    (e.g. the shared-mailbox 'Migración' folder) resolve via mailFolders listing.
+
+    Ported from commit 83cb7de1 (correo-v2-repo lineage, 'deuda de #75') —
+    these never reached the PR branch, which Daniel correctly reviewed as
+    zero-coverage. They pin behaviour that already works; the id-passthrough
+    and idempotency tests below pin what doesn't (yet).
+    """
+
+    @respx.mock
+    async def test_well_known_name_passthrough_without_listing(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        route = respx.get(f"{GRAPH}/me/mailFolders").mock(return_value=httpx.Response(200, json={"value": []}))
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "inbox")
+        assert resolved == "inbox"
+        assert not route.called
+
+    @respx.mock
+    async def test_display_name_resolves_case_insensitive(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        # D-1(b): the id probe 404s ("not an id") before the listing runs.
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(
+                200,
+                json={"value": [
+                    {"id": "FID1", "displayName": "Bandeja de entrada"},
+                    {"id": "FID2", "displayName": "MIGRACIÓN"},
+                ]},
+            )
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "Migración")
+        assert resolved == "FID2"
+
+    @respx.mock
+    async def test_unknown_folder_raises_node_user_error(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID1", "displayName": "Otros"}]})
+        )
+        with _fresh_token(), pytest.raises(NodeUserError) as exc:
+            await resolve_mail_folder(None, "Migración")
+        assert "Migración" in str(exc.value)
+
+    async def test_empty_folder_defaults_to_inbox(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        assert await resolve_mail_folder(None, "") == "inbox"
+
+    @respx.mock
+    async def test_mail_receive_resolves_display_folder_on_setup(self):
+        from nodes.microsoft.mail_receive import MailReceiveNode
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FIDMIG", "displayName": "Migración"}]})
+        )
+        node = MailReceiveNode()
+        params = {"folder": "Migración", "only_unread": True}
+        with _fresh_token():
+            await node.setup_service(params)
+        assert params["folder"] == "FIDMIG"
+
+    # --- Red-first tests for the R5/R4 fix (Daniel's review, 2026-11-18) ---
+    # Contract (decision D-1(b)): a value that is not a well-known name is
+    # probed as a raw Graph folder id first (GET mailFolders/{value}); on 404
+    # it falls back to the displayName listing. Resolution must be idempotent
+    # (a resolved id re-resolves to itself) and a matched row without an id
+    # must raise, not silently return the display name (R4).
+
+    @respx.mock
+    async def test_explicit_folder_id_passthrough(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        fid = "AQMkADAwATM0ZmYtZGNjMy00ZTdlLThkNGUtMDMAQAAM1rHk"
+        probe = respx.get(f"{GRAPH}/me/mailFolders/{fid}").mock(
+            return_value=httpx.Response(200, json={"id": fid, "displayName": "Archivo antiguo"})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": []})
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, fid)
+        assert resolved == fid
+        assert probe.called
+        assert not listing.called  # a raw id must not pay the listing round-trip
+
+    @respx.mock
+    async def test_double_resolution_is_idempotent(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        fid = "FIDMIG"
+        probe_migracion = respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        probe_fid = respx.get(f"{GRAPH}/me/mailFolders/{fid}").mock(
+            return_value=httpx.Response(200, json={"id": fid, "displayName": "Migración"})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": fid, "displayName": "Migración"}]})
+        )
+        with _fresh_token():
+            first = await resolve_mail_folder(None, "Migración")
+            second = await resolve_mail_folder(None, first)
+        assert first == fid
+        assert second == fid  # re-resolving the resolved id returns itself
+        assert probe_migracion.called
+        assert probe_fid.called
+        assert listing.call_count == 1  # the second pass must not list again
+
+    @respx.mock
+    async def test_matched_folder_without_id_raises(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"displayName": "Migración"}]})  # row without "id"
+        )
+        with _fresh_token(), pytest.raises(NodeUserError) as exc:
+            await resolve_mail_folder(None, "Migración")
+        assert "Migración" in str(exc.value)
+
+    # --- Red-first tests for the R1/R3 fix (Daniel's review, 2026-11-18) ---
+    # Contract: ALL 17 documented well-known names pass through without any
+    # Graph call (R1: ten were missing and regressed to the scan path), and
+    # the displayName listing follows @odata.nextLink (R3: only the first 100
+    # top-level folders were searchable) requesting $top/$select via params.
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "clutter",
+            "conflicts",
+            "conversationhistory",
+            "localfailures",
+            "msgfolderroot",
+            "recoverableitemsdeletions",
+            "scheduled",
+            "searchfolders",
+            "serverfailures",
+            "syncissues",
+        ],
+    )
+    async def test_second_decile_well_known_passthrough_without_graph(self, name):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        # Both routes mock "this name is not here"; the fix must not call them.
+        respx.get(url__regex=r".*/mailFolders/[^/?]+$").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(return_value=httpx.Response(200, json={"value": []}))
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, name)
+        assert resolved == name
+
+    @respx.mock
+    async def test_listing_follows_odata_next_link(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        # The probe URL-encodes the candidate name ("Archivo 2023" -> %20).
+        respx.get(f"{GRAPH}/me/mailFolders/Archivo%202023").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        # Registered BEFORE the page-1 route: respx matches routes in order
+        # and a bare-path pattern also matches URLs with a query string.
+        respx.get(url__regex=r".*/mailFolders\?.*skiptoken=PAGE2").mock(
+            return_value=httpx.Response(
+                200,
+                json={"value": [{"id": "FID-ARCH", "displayName": "Archivo 2023"}]},
+            )
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "value": [{"id": "FID1", "displayName": "Otros"}],
+                    "@odata.nextLink": f"{GRAPH}/me/mailFolders?$skiptoken=PAGE2",
+                },
+            )
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "Archivo 2023")
+        assert resolved == "FID-ARCH"
+
+    @respx.mock
+    async def test_listing_requests_top_and_select_via_params(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/XyzNoExiste").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID1", "displayName": "Otros"}]})
+        )
+        with _fresh_token(), pytest.raises(Exception):
+            await resolve_mail_folder(None, "XyzNoExiste")
+        request = listing.calls.last.request
+        assert request.url.params["$top"] == "100"
+        assert request.url.params["$select"] == "id,displayName"
+
+    # --- Red-first tests for the R10 fix (Daniel's review) ---
+    # Contract (decision D-2): transport/rate-limit failures (401/429/5xx)
+    # raise MicrosoftGraphTransientError — NOT NodeUserError — so Temporal's
+    # activity retry policy retries them (NON_RETRYABLE_ERROR_TYPES filters
+    # by type name). Only config/permission errors (400/403) stay fatal.
+
+    @respx.mock
+    async def test_probe_503_raises_transient_not_user_error(self):
+        from nodes.microsoft._base import MicrosoftGraphTransientError, resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
+        )
+        with _fresh_token(), pytest.raises(MicrosoftGraphTransientError):
+            await resolve_mail_folder(None, "Migración")
+
+    @respx.mock
+    async def test_probe_400_stays_node_user_error(self):
+        from services.plugin import NodeUserError
+
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(400, json={"error": {"code": "BadRequest"}})
+        )
+        with _fresh_token(), pytest.raises(NodeUserError):
+            await resolve_mail_folder(None, "Migración")
+
+    @respx.mock
+    async def test_resolve_uses_active_namespace_as_user_id(self):
+        """R2 (Daniel's PR #82 review): the user_id default must be the
+        active namespace, never "owner" — "owner" is a principal (auth only),
+        not a namespace; a forgotten argument must not silently read another
+        tenant's credential store (the msMailReceive 401 incident class)."""
+        from nodes.microsoft import _base as ms_base
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migraci%C3%B3n").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID2", "displayName": "MIGRACIÓN"}]})
+        )
+        token = AsyncMock(return_value="tok_ms")
+        with (
+            patch.object(ms_base, "ensure_fresh_microsoft_token", token),
+            patch.object(ms_base, "get_active_namespace", return_value="ns-test-1"),
+        ):
+            resolved = await ms_base.resolve_mail_folder(None, "Migración")
+        assert resolved == "FID2"
+        token.assert_awaited_with("ns-test-1")
 
 
 # ============================================================================
