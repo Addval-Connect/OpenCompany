@@ -978,6 +978,88 @@ class TestResolveMailFolder:
             await resolve_mail_folder(None, "Migración")
         assert "Migración" in str(exc.value)
 
+    # --- Red-first tests for the R1/R3 fix (Daniel's review, 2026-11-18) ---
+    # Contract: ALL 17 documented well-known names pass through without any
+    # Graph call (R1: ten were missing and regressed to the scan path), and
+    # the displayName listing follows @odata.nextLink (R3: only the first 100
+    # top-level folders were searchable) requesting $top/$select via params.
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "clutter",
+            "conflicts",
+            "conversationhistory",
+            "localfailures",
+            "msgfolderroot",
+            "recoverableitemsdeletions",
+            "scheduled",
+            "searchfolders",
+            "serverfailures",
+            "syncissues",
+        ],
+    )
+    async def test_second_decile_well_known_passthrough_without_graph(self, name):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        # Both routes mock "this name is not here"; the fix must not call them.
+        respx.get(url__regex=r".*/mailFolders/[^/?]+$").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(return_value=httpx.Response(200, json={"value": []}))
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, name)
+        assert resolved == name
+
+    @respx.mock
+    async def test_listing_follows_odata_next_link(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/Migración").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        # The probe URL-encodes the candidate name ("Archivo 2023" -> %20).
+        respx.get(f"{GRAPH}/me/mailFolders/Archivo%202023").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        # Registered BEFORE the page-1 route: respx matches routes in order
+        # and a bare-path pattern also matches URLs with a query string.
+        respx.get(url__regex=r".*/mailFolders\?.*skiptoken=PAGE2").mock(
+            return_value=httpx.Response(
+                200,
+                json={"value": [{"id": "FID-ARCH", "displayName": "Archivo 2023"}]},
+            )
+        )
+        respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "value": [{"id": "FID1", "displayName": "Otros"}],
+                    "@odata.nextLink": f"{GRAPH}/me/mailFolders?$skiptoken=PAGE2",
+                },
+            )
+        )
+        with _fresh_token():
+            resolved = await resolve_mail_folder(None, "Archivo 2023")
+        assert resolved == "FID-ARCH"
+
+    @respx.mock
+    async def test_listing_requests_top_and_select_via_params(self):
+        from nodes.microsoft._base import resolve_mail_folder
+
+        respx.get(f"{GRAPH}/me/mailFolders/XyzNoExiste").mock(
+            return_value=httpx.Response(404, json={"error": {"code": "ErrorItemNotFound"}})
+        )
+        listing = respx.get(f"{GRAPH}/me/mailFolders").mock(
+            return_value=httpx.Response(200, json={"value": [{"id": "FID1", "displayName": "Otros"}]})
+        )
+        with _fresh_token(), pytest.raises(Exception):
+            await resolve_mail_folder(None, "XyzNoExiste")
+        request = listing.calls.last.request
+        assert request.url.params["$top"] == "100"
+        assert request.url.params["$select"] == "id,displayName"
+
 
 # ============================================================================
 # msMail attachments (list + download)

@@ -191,7 +191,9 @@ def _format_graph_error(response: httpx.Response) -> str:
 
 
 # Well-known folder names Graph accepts directly in the mailFolders/{id} path
-# segment. Anything else must be resolved to a real folder id first.
+# segment — the full documented set of 17 (R1: the first cut listed only seven
+# and the missing ten regressed to the scan path). Anything else must be
+# resolved to a real folder id first.
 _WELL_KNOWN_FOLDERS = {
     "inbox",
     "archive",
@@ -200,7 +202,23 @@ _WELL_KNOWN_FOLDERS = {
     "deleteditems",
     "junkemail",
     "outbox",
+    "clutter",
+    "conflicts",
+    "conversationhistory",
+    "localfailures",
+    "msgfolderroot",
+    "recoverableitemsdeletions",
+    "scheduled",
+    "searchfolders",
+    "serverfailures",
+    "syncissues",
 }
+
+# Safety cap on @odata.nextLink pages followed by the displayName listing
+# (R3): 50 pages x 100 folders = 5,000 top-level folders, far beyond any real
+# mailbox, while a corrupted (self-referential) nextLink can never hang the
+# trigger. Subfolders (childFolders) are out of scope by design.
+_MAX_LISTING_PAGES = 50
 
 
 async def _probe_mail_folder(base: str, folder: str, *, user_id: str) -> bool:
@@ -227,12 +245,16 @@ async def resolve_mail_folder(
     """Resolve a mail folder reference to its Graph folder ID (ctx-free helper).
 
     ``folder`` may be:
-    - a well-known name (inbox, archive, ...) -> returned verbatim;
+    - a well-known name (all 17 documented names, inbox/archive/...) ->
+      returned verbatim, without any Graph call;
     - an explicit Graph folder id -> probed via ``GET mailFolders/{id}`` and
       returned verbatim;
     - a human folder display name (e.g. ``Migración``) -> when the probe
-      404s, resolved by listing the mailbox's mail folders and matching
-      ``displayName`` case-insensitively.
+      404s, resolved by listing the mailbox's top-level mail folders and
+      matching ``displayName`` case-insensitively. The listing requests
+      ``$top=100, $select=id,displayName`` and follows ``@odata.nextLink``
+      up to ``_MAX_LISTING_PAGES`` pages. Nested folders (``childFolders``)
+      are out of scope by design.
 
     Resolution is idempotent: the id this function returns re-resolves to
     itself (``setup_service`` writes it back into params, and a second pass
@@ -258,19 +280,28 @@ async def resolve_mail_folder(
     if await _probe_mail_folder(base, name, user_id=user_id):
         return name
 
-    data = await graph_get_raw(f"{base}/mailFolders?$top=100", user_id=user_id)
-    folders = data.get("value") if isinstance(data, dict) else None
-    for item in folders or []:
-        if not isinstance(item, dict):
-            continue
-        display = (item.get("displayName") or "").strip().lower()
-        if display == name.lower():
-            # R4: a matched row without an id must not silently return the
-            # display name (that value would 404 far from the cause); keep
-            # scanning and raise not-found below if no row carries an id.
-            item_id = (item.get("id") or "").strip()
-            if item_id:
-                return item_id
+    # R3: search every page of the listing, not just the first 100 folders.
+    url: Optional[str] = f"{base}/mailFolders"
+    params: Optional[Dict[str, Any]] = {"$top": "100", "$select": "id,displayName"}
+    for _ in range(_MAX_LISTING_PAGES):
+        data = await graph_get_raw(url, params=params, user_id=user_id)
+        for item in (data.get("value") or []) if isinstance(data, dict) else []:
+            if not isinstance(item, dict):
+                continue
+            display = (item.get("displayName") or "").strip().lower()
+            if display == name.lower():
+                # R4: a matched row without an id must not silently return the
+                # display name (that value would 404 far from the cause); keep
+                # scanning and raise not-found below if no row carries an id.
+                item_id = (item.get("id") or "").strip()
+                if item_id:
+                    return item_id
+        next_link = data.get("@odata.nextLink") if isinstance(data, dict) else None
+        if not next_link:
+            break
+        # nextLink is an absolute URL that already carries its own query.
+        url = next_link
+        params = None
     raise NodeUserError(f"Mail folder not found: {name!r}")
 
 
