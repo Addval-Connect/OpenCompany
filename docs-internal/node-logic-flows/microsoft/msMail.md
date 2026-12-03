@@ -31,21 +31,22 @@ access token, and each operation records a zero-cost usage row.
 |------|------|---------|----------|---------------------|-------------|
 | `operation` | `send \| read \| search \| reply \| list_attachments \| download_attachments` | `send` | no | - | Operation dispatch key |
 | `mailbox` | string | `""` | no | - (always shown) | Shared mailbox address; empty targets `/me`, otherwise `/users/{address}`. A value containing `/` or a space raises `NodeUserError` |
-| `to` | string | `""` | yes* | `operation=send` | Comma- or semicolon-separated recipients |
-| `cc` | string | `""` | no | `operation=send` | Same format |
+| `to` | string | `""` | yes* | `operation=send, reply` | Comma- or semicolon-separated recipients. On `reply`, an override: takes control of the reply's to/cc lists entirely (avoids the shared mailbox replying to itself) |
+| `cc` | string | `""` | no | `operation=send, reply` | Same format. On `reply` with `to` set, an empty `cc` clears Graph's default cc (the load-bearing loop-avoidance mechanism) |
 | `bcc` | string | `""` | no | `operation=send` | Same format |
 | `subject` | string | `""` | yes* | `operation=send` | - |
-| `body` | string | `""` | yes* | `operation=send` | Message body |
-| `body_type` | `text \| html` | `text` | no | `operation=send` | Graph `contentType` `Text` / `HTML` |
+| `body` | string | `""` | yes* | `operation=send, reply` | Message body. On `reply`: XOR with `comment` — Graph rejects a comment together with a message body |
+| `body_type` | `text \| html` | `text` | no | `operation=send, reply` | Graph `contentType` `Text` / `HTML` |
 | `message_id` | string | `""` | no for read; yes* for attachment ops | `read`, `list_attachments`, `download_attachments` | Graph message id; empty on `read` lists recent messages instead |
 | `max_results` | int (1..100) | `10` | no | `operation=read` | `$top` for the list form of `read` |
 | `query` | string | `""` | yes* | `operation=search` | Graph `$search` text (quoted by the node) |
 | `search_max_results` | int (1..100) | `10` | no | `operation=search` | `$top` |
 | `reply_message_id` | string | `""` | yes* | `operation=reply` | Message to reply to |
-| `comment` | string | `""` | yes* | `operation=reply` | Reply text |
+| `comment` | string | `""` | yes* | `operation=reply` | Reply text. XOR with `body`: passing both raises `NodeUserError` (Graph returns 400) |
 | `reply_all` | bool | `false` | no | `operation=reply` | `replyAll` instead of `reply` |
 | `attachment_id` | string | `""` | no | `list_attachments`, `download_attachments` | Download only this attachment (ignored by `list_attachments`) |
 | `include_inline` | bool | `false` | no | `list_attachments`, `download_attachments` | Include `isInline` attachments (signature images) |
+| `attachments` | string[] (JSON array or comma-separated paths) | `[]` | no | `operation=send, reply` | Workspace file paths to attach (absolute, e.g. from `download_attachments`, or workspace-relative). 4 MB per file AND 4 MB total message (body + attachments; a reply's embedded original body counts). Via `_attachment_objects`, shared by `send` and `reply` |
 
 ## Outputs (handles)
 
@@ -70,7 +71,7 @@ alias), so downstream templates use `{{msMail.from_}}`.
 { operation: "read" | "search"; messages: Array<{ message_id, subject, from, from_name, received,
   body_preview, is_read, has_attachments, web_link }>; count: number; query?: string }
 // reply
-{ operation: "reply"; replied: true; message_id: string }
+{ operation: "reply"; replied: true; message_id: string; attachments_sent?: number }
 // list_attachments
 { operation: "list_attachments"; count: number;
   attachments: Array<{ attachment_id, name, content_type, size, is_inline, kind: "file" | "item" | "reference" | "unknown" }> }
@@ -85,12 +86,13 @@ alias), so downstream templates use `{{msMail.from_}}`.
 ```mermaid
 flowchart TD
   A[Operation dispatch] --> B{params.operation}
-  B -- send --> S1[require to, subject, body] --> S2[POST base/sendMail message + saveToSentItems true] --> U[track_microsoft_usage]
+  B -- send --> S1[require to, subject, body] --> S1b[attachments via _attachment_objects per-file + per-message 4MB total] --> S2[POST base/sendMail message + saveToSentItems true] --> U[track_microsoft_usage]
   B -- read --> R1{message_id}
   R1 -- set --> R2[GET base/messages/id $select + body] --> U
   R1 -- empty --> R3[GET base/messages $top $select $orderby receivedDateTime desc] --> U
   B -- search --> Q1[require query] --> Q2[GET base/messages $search quoted, $top, $select, no $orderby] --> U
-  B -- reply --> P1[require reply_message_id, comment] --> P2[POST base/messages/id/reply or replyAll comment] --> U
+  B -- reply --> P1[require reply_message_id; comment XOR body -- both raises NodeUserError] --> P1b[if body: message object contentType Text/HTML; recipient overrides to/cc; attachments via _attachment_objects per-file + per-message 4MB total incl. reply body]
+  P1b --> P2[POST base/messages/id/reply or replyAll: message object or comment] --> U
   B -- list_attachments --> L1[require message_id] --> L2[GET .../attachments $select id,name,contentType,size,isInline] --> L3[drop inline unless include_inline; kind from @odata.type] --> U
   B -- download_attachments --> D1[require message_id] --> D2{attachment_id}
   D2 -- set --> D3[GET .../attachments/attachment_id]
@@ -107,8 +109,26 @@ flowchart TD
 ## Decision Logic
 
 - **Validation** (`NodeUserError`): `send` needs `to`, `subject`, `body`;
-  `search` needs `query`; `reply` needs `reply_message_id` and `comment`;
-  attachment ops need `message_id`; unknown operation; invalid `mailbox`.
+  `search` needs `query`; `reply` needs `reply_message_id` and exactly one
+  of `comment` (plain text) / `body` (formatted) — passing both raises
+  `NodeUserError` (Graph would return 400; pre-PR the comment was sent and
+  the body silently ignored); attachment ops need `message_id`; unknown
+  operation; invalid `mailbox`.
+- **Reply recipient override**: with `to` set, the reply's recipient lists
+  are owned entirely by the caller — Graph's `reply_all` defaults
+  re-include the original to+cc (including the shared mailbox itself), so
+  `to` is passed explicitly and an empty `cc` clears the default cc (the
+  loop-avoidance mechanism). With only `cc` set, just the cc list is
+  overridden. Payload shape: `message` object (body/attachments/recipients)
+  XOR `comment` — Graph honours `message` for `reply`/`replyAll` per the
+  v1.0 reference prose (its request-body table lists only `comment`; the
+  cc-clearing behaviour is verified by a sandbox send — see the PR).
+- **Attachments (send + reply)**: `_attachment_objects` reads and validates
+  every file — 4 MB per file (`_read_attachment_for_send`) AND 4 MB total
+  message (attachment bytes + `len(body)`; a reply embeds the original
+  body, which counts toward the total). Exceeding the total raises
+  `NodeUserError("Total message payload is N bytes …")` locally instead of
+  an opaque Graph 4xx (R7).
 - **Mailbox targeting**: `mailbox_base(mailbox)` -> `/me` or
   `/users/{address}` for every op; a shared mailbox requires Full Access
   (and Send As for `send`) plus the `.Shared` scopes.
@@ -191,6 +211,9 @@ flowchart TD
   toward usage.
 - Graph throttling (per mailbox) surfaces as a 429 `NodeUserError`; the
   `Connection` retry covers 401 / 403 only.
+- Attachment limits are per file (4 MB) and per message (4 MB total:
+  body + attachments; the reply's embedded original body counts).
+  Files over the per-file cap need the upload-session API (out of scope).
 - `annotations = {"destructive": False, ...}`.
 
 ## Related

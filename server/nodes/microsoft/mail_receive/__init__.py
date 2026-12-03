@@ -50,7 +50,12 @@ class MailReceiveParams(BaseModel):
     )
     folder: str = Field(
         default="inbox",
-        description="Mail folder well-known name (e.g. inbox, sentitems) or folder id.",
+        description=(
+            "Folder to watch: a well-known name (all 17 documented names, e.g. inbox), "
+            "a raw Graph folder id (probed and returned verbatim), or a human folder "
+            "display name (e.g. 'Migración'), resolved case-insensitively against the "
+            "mailbox's top-level folders. Subfolders are out of scope."
+        ),
     )
     mark_as_read: bool = Field(default=False, description="Mark the message read after firing.")
     poll_interval: int = Field(default=60, ge=10, le=3600)
