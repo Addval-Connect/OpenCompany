@@ -172,7 +172,9 @@ class MailReceiveNode(PollingTriggerNode):
         invalid shape) propagates as ``NodeUserError``. Callers own the
         logging; raising here would duplicate diagnostics.
         """
-        folder = (params.get("folder") or "inbox").strip()
+        folder = (params.get("folder") or "").strip()
+        # Empty folder delegates to resolve_mail_folder's single inbox
+        # default (D4 nit: "inbox" used to be duplicated in three places).
         resolved = await resolve_mail_folder(
             params.get("mailbox"),
             folder,

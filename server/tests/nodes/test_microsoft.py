@@ -14,11 +14,11 @@ isolation by `test_ensure_fresh_token_*` below. Credentials reach the
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import json
 import pytest
 import respx
 
@@ -231,7 +231,7 @@ class TestMsMailReply:
             )
         harness.assert_envelope(result, success=True)
         assert result["result"]["replied"] is True
-        payload = respx.calls.last.request.content and json.loads(respx.calls.last.request.content)
+        payload = json.loads(respx.calls.last.request.content)
         assert "comment" not in payload
         assert payload["message"]["body"]["contentType"] == "HTML"
         assert payload["message"]["body"]["content"].startswith("<p")
@@ -270,8 +270,19 @@ class TestMsMailReply:
         harness.assert_envelope(result, success=False)
         assert "comment" in result["error"].lower()
 
+    @pytest.mark.parametrize(
+        ("reply_mode", "extra_params"),
+        [
+            ("comment", {"comment": "Adjunto el reporte."}),
+            ("body", {"body_type": "html", "body": "<p>Adjunto el reporte.</p>"}),
+        ],
+        ids=["comment", "html-body"],
+    )
     @respx.mock
-    async def test_reply_attachments_with_comment_posts_attachment_objects(self, harness, tmp_path):
+    async def test_reply_attachments_post_file_attachment(self, harness, tmp_path, reply_mode, extra_params):
+        """One test for both reply payload modes (D4 nit: the html-body
+        variant used to duplicate the comment variant character for
+        character)."""
         pdf = tmp_path / "reporte.pdf"
         pdf.write_bytes(b"%PDF-1.4 test")
         respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
@@ -281,39 +292,19 @@ class TestMsMailReply:
                 {
                     "operation": "reply",
                     "reply_message_id": "AAA",
-                    "comment": "Adjunto el reporte.",
                     "attachments": [str(pdf)],
                     "reply_all": True,
+                    **extra_params,
                 },
             )
         harness.assert_envelope(result, success=True)
         assert result["result"]["attachments_sent"] == 1
         payload = json.loads(respx.calls.last.request.content)
-        assert payload["comment"] == "Adjunto el reporte."
-        att = payload["message"]["attachments"]
-        assert att[0]["@odata.type"] == "#microsoft.graph.fileAttachment"
-        assert att[0]["name"] == "reporte.pdf"
-
-    @respx.mock
-    async def test_reply_with_attachments_posts_file_attachment(self, harness, tmp_path):
-        pdf = tmp_path / "reporte.pdf"
-        pdf.write_bytes(b"%PDF-1.4 test")
-        respx.post(f"{GRAPH}/me/messages/AAA/replyAll").mock(return_value=httpx.Response(202))
-        with _no_refresh(), patched_container(auth_oauth_tokens=_OWNER_TOKENS), patched_pricing():
-            result = await harness.execute(
-                "msMail",
-                {
-                    "operation": "reply",
-                    "reply_message_id": "AAA",
-                    "body_type": "html",
-                    "body": "<p>Adjunto el reporte.</p>",
-                    "attachments": [str(pdf)],
-                    "reply_all": True,
-                },
-            )
-        harness.assert_envelope(result, success=True)
-        assert result["result"]["attachments_sent"] == 1
-        payload = json.loads(respx.calls.last.request.content)
+        if reply_mode == "comment":
+            assert payload["comment"] == "Adjunto el reporte."
+        else:
+            assert "comment" not in payload
+            assert payload["message"]["body"]["content"] == "<p>Adjunto el reporte.</p>"
         att = payload["message"]["attachments"]
         assert att[0]["@odata.type"] == "#microsoft.graph.fileAttachment"
         assert att[0]["name"] == "reporte.pdf"
