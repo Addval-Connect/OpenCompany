@@ -196,10 +196,36 @@ class PollingTriggerWorkflow:
                 # don't terminate the listener over one bad cycle.
                 # Workflow Event History records the failure for ops.
                 workflow.logger.error(f"PollingTriggerWorkflow cycle failed (will retry next interval): {exc}")
+                # R10 (Daniel's PR #82 review): surface the failure through
+                # the trigger-status channel so the canvas shows it — a lone
+                # log line is not visible to the operator. Non-fatal.
+                try:
+                    from services.temporal._retry_policies import QUICK_ACTIVITY_RETRY
+                    from services.temporal.trigger_listener_workflow import _broadcast_trigger_error
+
+                    await _broadcast_trigger_error(
+                        node_id=listener_data["trigger_node_id"],
+                        workflow_id=listener_data.get("workflow_id"),
+                        event_type=listener_data.get("event_type", ""),
+                        error=str(exc),
+                        retry_policy=QUICK_ACTIVITY_RETRY,
+                    )
+                except Exception as status_exc:  # noqa: BLE001 — cosmetic UI signalling
+                    workflow.logger.warning(f"Trigger status broadcast failed (non-fatal): {status_exc}")
                 continue
 
             seen_ids = set(result.get("seen_ids") or [])
             events = result.get("events") or []
+
+            # R9 / decision D-3(i): persist the folder id the activity
+            # resolved so the next cycle doesn't pay the listing round-trip
+            # again. ``params`` IS ``listener_data["filter_params"]``, so the
+            # merge also rides across continueAsNew. Pre-fix the resolved
+            # write was discarded every cycle (~1440 extra Graph calls/day
+            # per trigger at the default 60s interval).
+            resolved = result.get("resolved_folder")
+            if resolved:
+                params["folder"] = resolved
 
             for event in events:
                 event_id = event.get("id")

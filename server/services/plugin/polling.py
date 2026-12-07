@@ -49,9 +49,18 @@ import asyncio
 from typing import Any, Callable, ClassVar, Dict, Set, Tuple
 
 from core.logging import get_logger
+from services.plugin.base import NodeUserError
 from services.plugin.trigger import TriggerNode
 
 logger = get_logger(__name__)
+
+# Backoff schedule for legacy-poll setup retries (R10, Daniel's PR #82
+# review): a transient provider blip at deploy time must not kill the
+# poller forever (pre-fix, ANY setup exception ended the coroutine).
+# ``NodeUserError`` is a configuration error -> stop visibly without
+# burning retries. Six attempts total (~2 min of patience), then a
+# visible error log and stop.
+_SETUP_RETRY_BACKOFF_S: Tuple[int, ...] = (5, 10, 20, 40, 60)
 
 
 class PollingTriggerNode(TriggerNode, abstract=True):
@@ -229,13 +238,19 @@ class PollingTriggerNode(TriggerNode, abstract=True):
                 )
                 raise
 
+            # R9 / decision D-3(i): surface whatever the setup resolved (e.g.
+            # the msMailReceive folder id written back into params) so the
+            # workflow persists it into the next cycle's params instead of
+            # re-resolving the display name on every cycle.
+            resolved_folder = params.get("folder")
+
             current = await instance.fetch_ids(service, params)
 
             if baseline_only:
                 # First call after workflow start: establish the seen
                 # baseline without emitting anything. Matches the
                 # pre-Temporal collector's baseline pass.
-                return {"events": [], "seen_ids": list(current)}
+                return {"events": [], "seen_ids": list(current), "resolved_folder": resolved_folder}
 
             new_ids = current - prior_seen
             events: list[Dict[str, Any]] = []
@@ -274,7 +289,7 @@ class PollingTriggerNode(TriggerNode, abstract=True):
             # set hit ~36K entries in a year — ~1.4MB just for IDs,
             # serialised through Temporal payload on every cycle. Now
             # bounded by the provider's natural window size.
-            return {"events": events, "seen_ids": list(current)}
+            return {"events": events, "seen_ids": list(current), "resolved_folder": resolved_folder}
 
         return _poll_cycle_activity
 
@@ -284,16 +299,43 @@ class PollingTriggerNode(TriggerNode, abstract=True):
         """
 
         async def poll(queue: asyncio.Queue, is_running_fn: Callable[[], bool]) -> None:
-            try:
-                service = await self.setup_service(params)
-            except Exception as exc:  # noqa: BLE001 -- single setup failure
-                logger.error(
-                    "Polling trigger setup failed",
-                    node_id=node_id,
-                    node_type=self.type,
-                    error=str(exc),
-                )
-                return
+            # R10: setup used to ``return`` on ANY exception, so one
+            # transient 429/503 at deploy time killed the poller for good.
+            service = None
+            for attempt in range(len(_SETUP_RETRY_BACKOFF_S) + 1):
+                try:
+                    service = await self.setup_service(params)
+                    break
+                except NodeUserError as exc:
+                    logger.error(
+                        "Polling trigger setup failed (configuration error)",
+                        node_id=node_id,
+                        node_type=self.type,
+                        error=str(exc),
+                    )
+                    return
+                except Exception as exc:  # noqa: BLE001 -- transient: retry
+                    if attempt >= len(_SETUP_RETRY_BACKOFF_S):
+                        logger.error(
+                            "Polling trigger setup failed after retries; stopping poller",
+                            node_id=node_id,
+                            node_type=self.type,
+                            attempts=attempt + 1,
+                            error=str(exc),
+                        )
+                        return
+                    backoff = _SETUP_RETRY_BACKOFF_S[attempt]
+                    logger.warning(
+                        "Polling trigger setup failed (transient); retrying",
+                        node_id=node_id,
+                        node_type=self.type,
+                        attempt=attempt + 1,
+                        backoff_s=backoff,
+                        error=str(exc),
+                    )
+                    await asyncio.sleep(backoff)
+                    if not is_running_fn():
+                        return
 
             interval = self._clamp_interval(params.get("poll_interval"))
 
