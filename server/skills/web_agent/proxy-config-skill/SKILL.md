@@ -1,7 +1,7 @@
 ---
 name: proxy-config-skill
 description: Configure residential proxy providers and make proxied HTTP requests with geo-targeting.
-allowed-tools: "proxy_config proxy_request proxy_status python_executor"
+allowed-tools: "proxy_config proxy_request proxy_status process_manager"
 metadata:
   author: opencompany
   version: "3.0"
@@ -135,7 +135,7 @@ For providers that don't encode params in credentials:
 
 ## If Provider Uses Unfamiliar Format
 
-Use `python_code` to reverse-engineer the template from the provider's example URL:
+Use `process_manager` to reverse-engineer the template from the provider's example URL:
 
 ```python
 import json

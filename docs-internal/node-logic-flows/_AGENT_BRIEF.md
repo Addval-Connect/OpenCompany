@@ -50,7 +50,7 @@ are already done. Your job is to repeat the pilot pattern for your category.
 - Use `respx.mock` for httpx calls (already in pyproject dev deps).
 - Use `patched_container(auth_api_keys={"<provider>": "tk_test"})` to inject API keys without touching the encryption pipeline.
 - For trigger nodes, use `patched_event_waiter(canned_event={...})` so the future resolves immediately.
-- For subprocess-based handlers (browser, shell, process_manager, code executors), use `patched_subprocess(stdout=b"...")`.
+- For subprocess-based handlers (browser, shell, process_manager), use `patched_subprocess(stdout=b"...")`.
 - Run `cd server && uv run pytest tests/nodes/test_<category>.py -v` and confirm all green before reporting done.
 
 ## Reporting back
