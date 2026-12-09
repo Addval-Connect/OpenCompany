@@ -37,12 +37,14 @@ match its doc here, and each doc must still describe what the code does.
 - [AI Agent (`aiAgent`)](./ai_agents/aiAgent.md)
 - [Zeenie (`chatAgent`)](./ai_agents/chatAgent.md)
 - [Context (`context`)](./ai_agents/context.md)
+- [JEV (`jev`)](./ai_agents/jev.md)
 - [Master Skill (`masterSkill`)](./ai_agents/masterSkill.md)
 - [Memory (`simpleMemory`)](./ai_agents/simpleMemory.md)
 
 ### ai_chat_models
 
 - [Anthropic Chat Model (`anthropicChatModel`)](./ai_chat_models/anthropicChatModel.md)
+- [Claude on Bedrock (`bedrockChatModel`)](./ai_chat_models/bedrockChatModel.md)
 - [Cerebras Chat Model (`cerebrasChatModel`)](./ai_chat_models/cerebrasChatModel.md)
 - [DeepSeek Chat Model (`deepseekChatModel`)](./ai_chat_models/deepseekChatModel.md)
 - [Gemini Chat Model (`geminiChatModel`)](./ai_chat_models/geminiChatModel.md)
@@ -59,11 +61,13 @@ match its doc here, and each doc must still describe what the code does.
 ### ai_tools
 
 - [Agent Builder (`agentBuilder`)](./ai_tools/agentBuilder.md)
+- [Blueflow — Acción API (`blueflowAction`)](./ai_tools/blueflowAction.md)
 - [Calculator Tool (`calculatorTool`)](./ai_tools/calculatorTool.md)
 - [Canvas (`canvas`)](./ai_tools/canvas.md)
 - [Current Time Tool (`currentTimeTool`)](./ai_tools/currentTimeTool.md)
 - [Data (`dataSource`)](./ai_tools/dataSource.md)
 - [DuckDuckGo Search (`duckduckgoSearch`)](./ai_tools/duckduckgoSearch.md)
+- [Odoo JSON-RPC (`odooJsonRpc`)](./ai_tools/odooJsonRpc.md)
 - [Task Manager (`taskManager`)](./ai_tools/taskManager.md)
 - [Vision Analyze (`visionAnalyze`)](./ai_tools/visionAnalyze.md)
 - [Write Todos (`writeTodos`)](./ai_tools/writeTodos.md)
@@ -171,6 +175,7 @@ match its doc here, and each doc must still describe what the code does.
 - [Outlook Calendar (`msCalendar`)](./microsoft/msCalendar.md)
 - [Outlook Mail (`msMail`)](./microsoft/msMail.md)
 - [Outlook Mail Receive (`msMailReceive`)](./microsoft/msMailReceive.md)
+- [Microsoft To Do (`msTodo`)](./microsoft/msTodo.md)
 
 ### search
 
@@ -195,9 +200,9 @@ match its doc here, and each doc must still describe what the code does.
 - [Task Management Agent (`task_agent`)](./specialized_agents/task_agent.md)
 - [Tool Agent (`tool_agent`)](./specialized_agents/tool_agent.md)
 - [Travel Agent (`travel_agent`)](./specialized_agents/travel_agent.md)
+- [Cloud Tool (`vertexCloudTool`)](./specialized_agents/vertexCloudTool.md)
 - [Vertex Agent Admin (`vertex_agent_admin`)](./specialized_agents/vertex_agent_admin.md)
 - [Vertex Agent (`vertex_managed_agent`)](./specialized_agents/vertex_managed_agent.md)
-- [Cloud Tool (`vertexCloudTool`)](./specialized_agents/vertexCloudTool.md)
 - [Web Control Agent (`web_agent`)](./specialized_agents/web_agent.md)
 
 ### stripe
@@ -209,8 +214,10 @@ match its doc here, and each doc must still describe what the code does.
 
 - [Social Receive (`socialReceive`)](./telegram_social/socialReceive.md)
 - [Social Send (`socialSend`)](./telegram_social/socialSend.md)
+- [Telegram Get Attachment (`telegramGetAttachment`)](./telegram_social/telegramGetAttachment.md)
 - [Telegram Receive (`telegramReceive`)](./telegram_social/telegramReceive.md)
 - [Telegram Send (`telegramSend`)](./telegram_social/telegramSend.md)
+- [Telegram Bot Tool (`telegramTool`)](./telegram_social/telegramTool.md)
 
 ### twitter
 
@@ -242,6 +249,7 @@ match its doc here, and each doc must still describe what the code does.
 
 ### workflow_triggers
 
+- [Blueflow — Recibir evento (`blueflowReceive`)](./workflow_triggers/blueflowReceive.md)
 - [Chat Trigger (`chatTrigger`)](./workflow_triggers/chatTrigger.md)
 - [Cron Scheduler (`cronScheduler`)](./workflow_triggers/cronScheduler.md)
 - [Start (`start`)](./workflow_triggers/start.md)
