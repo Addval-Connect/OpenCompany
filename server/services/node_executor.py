@@ -289,11 +289,24 @@ class NodeExecutor:
         # plugin's register_node side effect and have already been
         # handled above. Anything that falls through here is a
         # workflow node type the backend genuinely doesn't know about.
+        #
+        # Fail closed (revisión PR #86): un tipo sin handler jamás debe
+        # reportar éxito. El fallback anterior devolvía ``success: True``
+        # con un mensaje genérico — el "éxito fantasma": un grafo viejo con
+        # un tipo retirado (p. ej. pythonExecutor) "se ejecutaba" sin hacer
+        # nada y los nodos posteriores consumían datos falsos,
+        # ``handle_execute_node`` no valida el tipo y ``force=true`` salta
+        # el gate de ``execute_workflow``.
         return {
-            "success": True,
+            "success": False,
             "node_id": node_id,
             "node_type": node_type,
-            "result": {"message": f"Node {node_id} executed", "parameters": params},
+            "error": (
+                f"UNKNOWN_NODE_TYPE: no registered handler for node type "
+                f"'{node_type}' (node {node_id}). The node was NOT executed. "
+                f"If this graph was saved with a removed node type, re-open "
+                f"the canvas, replace the node and re-save."
+            ),
             "execution_time": time.time() - context.get("start_time", time.time()),
             "timestamp": datetime.now().isoformat(),
         }

@@ -180,7 +180,7 @@ keep bun's own cache and global state under the app's data dir rather than a
 dev install's `~/.bun`. There is no Node in the bundle and nothing looks for
 one — `tests/core_config/test_js_runtime.py::test_backend_never_spawns_node_or_npm`
 forbids `shutil.which("node"|"npm"|"npx")` anywhere under `server/`, and the
-desktop staged-tree invariants boot the sidecar on the bundled bun with Node
+desktop staged-tree invariants boot the app on the bundled bun with Node
 stripped from PATH. Do not put the bundled bare Python on PATH: plugins must
 never pick it up instead of the venv interpreter.
 

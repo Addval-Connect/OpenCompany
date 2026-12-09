@@ -1,6 +1,6 @@
 # Release Build Pipeline
 
-Compile-step plan for the registry tarball `@zeenie-ai/opencompany` (published to npmjs and GitHub Packages, installed with `bun add -g`). Goal: cut cold-start ~20s further on top of the lazy-LangChain fix already in v0.0.76, shrink the Vite main bundle below 200 KB gz, and drop the `tsx` interpreter cost from the JS executor sidecar.
+Compile-step plan for the registry tarball `@zeenie-ai/opencompany` (published to npmjs and GitHub Packages, installed with `bun add -g`). Goal: cut cold-start ~20s further on top of the lazy-LangChain fix already in v0.0.76, and shrink the Vite main bundle below 200 KB gz. (The third original goal — dropping the `tsx` interpreter cost of the JS executor sidecar — was superseded 2026-10: the sidecar itself was retired along with the executor nodes, see §3.)
 
 User scope (confirmed before this work): stay on the registry-tarball distribution; **no** Nuitka/PyOxidizer standalone binary channel; optimize Vite output too; **skip** the plugin-walker (~11s) and service-status-refresh (~20s) hotspots — those are runtime concerns, not compile-time.
 
@@ -10,7 +10,7 @@ User scope (confirmed before this work): stay on the registry-tarball distributi
 |---|---|---|
 | TypeScript type-check | `typescript@7` (the native Go compiler) at the **repo root** | **5.9× faster** on `--noEmit` — measured 2026-07-26 on this codebase, 3 warm runs each: **~820 ms** vs **~4830 ms** under `tsc` 5.9.3. Type-check only; Vite/esbuild keep producing the actual JS bundles. Lives in root `devDependencies`, exact-pinned, never ships to users. |
 | Vite output | `manualChunks` + `target: 'es2022'` | Split heavy libs (reactflow, radix-ui, lobehub, react-markdown stack) so the main bundle no longer hits the 1500KB warning ceiling. ES2022 unlocks `findLast` / optional-chaining-assignment without polyfills (Chrome 94+, FF 93+, Safari 15.4+ — within React 19 / Tailwind 4 baseline). |
-| JS executor sidecar | `bun build src/index.ts --target=bun --outfile=dist/index.js`, run via `bun dist/index.js` | Drops tsx interpreter startup (~500ms-1s every server boot). `--target=bun` yields a self-contained bundle with Express inlined — no `node_modules` at runtime, which is what lets the desktop bundle copy one file. (The first cut was an esbuild bundle with `--packages=external` run on Node; superseded when bun became the only shipped JavaScript runtime.) |
+| JS executor sidecar | **RETIRED (2026-10)** — removed together with the executor nodes; script execution goes through the `processManager` node. The bundle trick below is kept only as historical reference. | Was: `bun build src/index.ts --target=bun --outfile=dist/index.js`, run via `bun dist/index.js` — drops tsx interpreter startup (~500ms-1s every server boot). `--target=bun` yielded a self-contained bundle with Express inlined — no `node_modules` at runtime. (The first cut was an esbuild bundle with `--packages=external` run on Node; superseded when bun became the only shipped JavaScript runtime.) |
 | Python | `python -m compileall -q -j 0 <project dirs>` + `[tool.uv] compile-bytecode = true` | Pre-compile bytecode. Implemented as step `[5/6]` in [`cli/commands/build.py`](../cli/commands/build.py) (`COMPILEALL_SOURCE_DIRS` constant lists the dirs); `server/pyproject.toml`'s `compile-bytecode = true` makes `uv sync` (step `[4/6]`) compile `.venv/` site-packages too. No `-O`: every runtime launches python without `-O`, and per PEP 488 a non-optimized interpreter only loads plain `.pyc` — the earlier `-O` invocation produced `.opt-1.pyc` that nothing ever loaded (fixed 2026-07-14; ~30-50s cold-start gain, see [performance.md](performance.md)). |
 
 ## Package manager (bun)
@@ -21,10 +21,10 @@ Facts that are load-bearing, each verified during the migration:
 
 - **Scope**: bun installs the workspace, runs scripts, and is **the only
   JavaScript runtime anything shipped needs** — the `company` shim
-  (`bin/cli.js`, `#!/usr/bin/env bun`), the JS executor sidecar
-  (`bun dist/index.js`), the plugin CLIs in the shared `<DATA_DIR>/packages/`
-  tree (`server/core/js_runtime.py`, `bun add --cwd`), the sidecar's
-  user-package endpoints (`bun add`), and `bun publish --access public` in
+  (`bin/cli.js`, `#!/usr/bin/env bun`), the plugin CLIs in the shared
+  `<DATA_DIR>/packages/`
+  tree (`server/core/js_runtime.py`, `bun add --cwd`), and
+  `bun publish --access public` in
   release.yml. `engines` is `{"bun": ">=1.4.0"}`; end users install with
   `bun add -g @zeenie-ai/opencompany`; the desktop app bundles bun. Node is
   dev/CI-only: when present, bun runs vite / vitest / eslint on it via their

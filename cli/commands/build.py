@@ -216,7 +216,7 @@ def build_command() -> None:
     env_path = root / ".env"
     template_path = root / ".env.template"
 
-    # Step markers go through ``console.log`` so each [N/6] line is
+    # Step markers go through ``console.log`` so each [N/5] line is
     # timestamped — diff between consecutive timestamps is the wall-clock
     # cost of that step, no manual instrumentation needed.
     if not env_path.exists() and template_path.exists():

@@ -387,7 +387,7 @@ Next: Send itinerary via WhatsApp and confirm delivery"
 | **Calculation** | calculator, process_manager | current_time |
 | **Communication** | whatsapp_send, http_request | process_manager (formatting) |
 | **Scheduling** | current_time, calculator | process_manager (date math) |
-| **Data Processing** | process_manager, javascript_code | http_request (APIs) |
+| **Data Processing** | process_manager | http_request (APIs) |
 | **Location-based** | gmaps, location | process_manager, whatsapp_send |
 
 ## Best Practices

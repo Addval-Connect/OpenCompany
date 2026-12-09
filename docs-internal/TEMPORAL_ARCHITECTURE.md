@@ -72,8 +72,8 @@ This invokes `run_standalone_worker()` from `services/temporal/worker.py`.
   +-----------+     +--------+  +--------+  +-------+  +-------+
   | Manager   |     | Pool   |  | Pool   |  | Pool  |  | Pool  |
   | worker    |     | worker |  | worker |  | worker|  | worker|
-  | (wf tasks |     | aiAgent|  | python |  |browser|  | gmail |
-  | + legacy  |     | chatA  |  | js/ts  |  |       |  | brave |
+  | (wf tasks |     | aiAgent|  | rest   |  |browser|  | gmail |
+  | + legacy  |     | chatA  |  | tools  |  |       |  | brave |
   | dispatch  |     | deepA  |  |        |  |       |  | ...   |
   | + AgentWf)|     +--------+  +--------+  +-------+  +-------+
   +-----------+          |           |          |          |
@@ -295,9 +295,9 @@ Queue: rest-api         Queue: ai-heavy         Queue: messaging
      |                       |                       |
 +----+----+             +----+----+             +----+----+
 | Worker  |             | Worker  |             | Worker  |
-| gmail   |             | aiAgent |             | python  |
-| brave   |             | chatA   |             | js exec |
-| twitter |             | deepA   |             | ts exec |
+| gmail   |             | aiAgent |             | msMail  |
+| brave   |             | chatA   |             | whatsapp|
+| twitter |             | deepA   |             | telegram|
 +---------+             +---------+             +---------+
 ```
 
