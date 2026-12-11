@@ -39,6 +39,10 @@ are already done. Your job is to repeat the pilot pattern for your category.
 
 ## Doc style rules
 
+- **Language: English.** Every node card is written in English, matching the
+  149-card corpus. This keeps table values greppable across cards
+  (`yes`/`no`/`none`, not `sí`/`ninguna`). Spanish prose lives in
+  `docs-internal` narratives (bitácora, guides), not in node cards.
 - Use the Mermaid `flowchart TD` syntax shown in the search docs.
 - Every doc must have **Side Effects** listing every DB write, broadcast, subprocess spawn, file I/O, and HTTP call. Be precise (URL, table name, method).
 - Every doc must have **Edge cases & known limits** with at least one entry. Look for swallowed exceptions, silent fallbacks, hard-coded clamps, undocumented branches.

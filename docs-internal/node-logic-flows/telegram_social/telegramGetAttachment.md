@@ -5,33 +5,40 @@
 | **Category** | telegram_social |
 | **Backend handler** | [`server/nodes/telegram/telegram_get_attachment.py`](../../../server/nodes/telegram/telegram_get_attachment.py) — `TelegramGetAttachmentNode`; dispatched via `BaseNode.execute()` + the `@Operation("get_attachment")` method |
 | **Tests** | [`server/tests/nodes/test_telegram_social.py`](../../../server/tests/nodes/test_telegram_social.py) |
-| **Skill (if any)** | ninguna dedicada (patrón Outlook: `msMailReceive` entrega metadata → `msMail.download_attachments` trae bytes) |
-| **Dual-purpose tool** | yes — tool name `telegram_get_attachment` (derivado del tipo; conserva ambos handles del canvas visibles) |
+| **Skill (if any)** | none dedicated (Outlook pattern: `msMailReceive` delivers metadata → `msMail.download_attachments` fetches bytes) |
+| **Dual-purpose tool** | yes — tool name `tool_telegram_get_attachment` (no `tool_name` is declared; the resolver falls back to `tool_<label>` since `__init_subclass__` only auto-derives names for `component_kind == "agent"`) |
 
 ## Purpose
 
-Descarga UN archivo de Telegram (por `file_id`) al folder `attachments/` del workspace del workflow. Existe como nodo explícito porque el trigger de recepción solo trae la metadata del archivo (`media.file_id`) — los bytes hay que traerlos del Bot API — y el path desplegado (TriggerListenerWorkflow) pre-ejecuta el trigger con el evento crudo sin pasar por `NodeExecutor.execute`: un auto-download dentro del trigger sería código muerto ahí. Un nodo downstream siempre corre con `NodeContext` completo (workspace resuelto).
+Downloads ONE Telegram file (by `file_id`) to the workflow workspace's
+`attachments/` folder. It exists as an explicit node because the receive
+trigger only carries the file metadata (`media.file_id`) — the bytes must be
+fetched from the Bot API — and the deployed path (`WorkflowControlWorkflow`)
+pre-executes the trigger with the raw event without going through
+`NodeExecutor.execute`: an auto-download inside the trigger would be dead code
+there. A downstream node always runs with full `NodeContext` (workspace
+resolved).
 
 ## Inputs (handles)
 
 | Handle | Connection type | Required | Purpose |
 |--------|-----------------|----------|---------|
-| `input-main` | main | no | Convención del canvas; el `file_id` llega por params (template `{{Telegram Receive.media.file_id}}`) |
+| `input-main` | main | no | Canvas convention; the `file_id` arrives via params (template `{{Telegram Receive.media.file_id}}`) |
 
 ## Parameters
 
 | Name | Type | Default | Required | displayOptions.show | Description |
 |------|------|---------|----------|---------------------|-------------|
-| `file_id` | string | `""` | yes | - | `file_id` de Telegram — del `media.file_id` del trigger de recepción |
-| `file_name` | string | `""` | no | - | Nombre original; se sintetiza de kind + extensión si falta |
-| `kind` | string | `""` | no | - | Tipo de media (`photo|video|audio|voice|animation|video_note|sticker|document`) para el naming de fallback |
-| `mime_type` | string | `""` | no | - | MIME para sintetizar extensión faltante |
+| `file_id` | string | `""` | yes | - | Telegram `file_id` — from the receive trigger's `media.file_id` |
+| `file_name` | string | `""` | no | - | Original name; synthesized from kind + extension when missing |
+| `kind` | string | `""` | no | - | Media type (`photo|video|audio|voice|animation|video_note|sticker|document`) for fallback naming |
+| `mime_type` | string | `""` | no | - | MIME to synthesize a missing extension |
 
 ## Outputs (handles)
 
 | Handle | Shape | Description |
 |--------|-------|-------------|
-| `output-main` | object | Resultado de la descarga; `file_path` absoluto es lo que consumen los nodos downstream |
+| `output-main` | object | Download result; absolute `file_path` is what downstream nodes consume |
 
 ### Output payload (TypeScript shape)
 
@@ -39,14 +46,15 @@ Descarga UN archivo de Telegram (por `file_id`) al folder `attachments/` del wor
 {
   downloaded: boolean;
   filename?: string;
-  file_path?: string;   // absoluto — alimenta documentParser.file_path
-  rel_path?: string;    // relativo al workspace: attachments/<name>
+  file_path?: string;   // absolute — feeds documentParser.file_path
+  rel_path?: string;    // workspace-relative: attachments/<name>
   file_id?: string;
   kind?: string;
   mime_type?: string;
   size_bytes?: number;
   sha256?: string;
-  download_error?: string;  // presente solo en fallo
+  // download_error is declared on the output model but never populated:
+  // the handler raises NodeUserError instead of returning a failure payload
 }
 ```
 
@@ -54,47 +62,62 @@ Descarga UN archivo de Telegram (por `file_id`) al folder `attachments/` del wor
 
 ```mermaid
 flowchart TD
-  A[Receive params] --> B{¿file_id?}
-  B -- vacío --> Z[NodeUserError: template del media.file_id]
-  B -- ok --> C{¿bot conectado?}
-  C -- no --> Z2[NodeUserError: bot token en Credentials]
-  C -- ok --> D[_download_media_to_workspace — helper compartido con el trigger]
-  D -- excepción --> Z3[NodeUserError: download failed]
+  A[Receive params] --> B{file_id?}
+  B -- empty --> Z[NodeUserError: template the media.file_id]
+  B -- ok --> C{bot connected?}
+  C -- no --> Z2[NodeUserError: bot token in Credentials]
+  C -- ok --> D[_download_media_to_workspace — helper shared with the trigger]
+  D -- exception --> Z3[NodeUserError: download failed]
   D -- downloaded=false --> Z4[NodeUserError: download_error]
-  D -- ok --> E[Return file_path absoluto + rel_path + sha256]
+  D -- ok --> E[Return absolute file_path + rel_path + sha256]
 ```
 
 ## Decision Logic
 
-- **Validación**: `file_id` vacío (o solo espacios) → `NodeUserError` accionable antes de cualquier red.
-- **Naming**: `file_name` del params o el del servicio; sin nombre, se sintetiza de `kind` + extensión de `mime_type`.
-- **Atomicidad/naming**: idénticos al path del trigger — comparten `_download_media_to_workspace` (mismo helper), así el nombre y la escritura atómica son byte-idénticos entre trigger y nodo.
-- **Error paths**: toda excepción del download se envuelve en `NodeUserError` (fallo usuario-correctable, sin reintentos).
+- **Validation**: empty (or whitespace-only) `file_id` → actionable
+  `NodeUserError` before any network.
+- **Naming**: `file_name` from params or the service's; without a name, it is
+  synthesized from `kind` + the `mime_type` extension.
+- **Atomicity/naming**: identical to the trigger path — they share
+  `_download_media_to_workspace` (same helper), so name and atomic write are
+  byte-identical between trigger and node.
+- **Error paths**: every download exception is wrapped in `NodeUserError`
+  (user-correctable failure, no retries) — failures raise rather than
+  populate a `download_error` output field.
 
 ## Side Effects
 
-- **Database writes**: ninguna
-- **Broadcasts**: estándar del executor de nodos
-- **External API calls**: Bot API `getFile` + download del file (via `get_telegram_service`)
-- **File I/O**: escribe el archivo en `<workspace>/attachments/<name>` (workspace-contained)
-- **Subprocess**: ninguno
+- **Database writes**: none
+- **Broadcasts**: standard node-executor broadcasts
+- **External API calls**: Bot API `getFile` + file download (via
+  `get_telegram_service`)
+- **File I/O**: writes the file to `<workspace>/attachments/<name>`
+  (workspace-contained)
+- **Subprocess**: none
 
 ## External Dependencies
 
-- **Credentials**: `TelegramCredential` (bot token en Credentials)
+- **Credentials**: `TelegramCredential` (bot token in Credentials)
 - **Services**: Telegram Bot API via `server/nodes/telegram/_service.py`
-- **Python packages**: `httpx` (via servicio)
-- **Environment variables**: ninguna
+- **Python packages**: `python-telegram-bot` (via the service)
+- **Environment variables**: none
 
 ## Edge cases & known limits
 
-- El archivo NUNCA viaja como bytes ni base64 por el grafo: el output es una ruta persistida/broadcast/serializable (los bytes viven en el workspace).
-- El nodo baja UN archivo por ejecución — un evento con N media requiere N llamadas.
-- Si el bot no está conectado el fallo es inmediato y accionable.
-- `rel_path` asume siempre `attachments/` como folder destino.
+- The file NEVER travels as bytes or base64 through the graph: the output is
+  a persisted/broadcast/serializable path (bytes live in the workspace).
+- The node downloads ONE file per execution — an event with N media items
+  needs N calls.
+- If the bot is not connected the failure is immediate and actionable.
+- `rel_path` always assumes `attachments/` as the target folder.
+- The output model declares `download_error`, but it is never set: any
+  download failure surfaces as a `NodeUserError` instead.
 
 ## Related
 
-- **Skills using this as a tool**: agentes con `input-tools` (típicamente tras un `telegramReceive`)
-- **Other nodes that consume this output**: `documentParser` (toma `file_path`/`input_dir` directo)
-- **Architecture docs**: [docs-internal/node-logic-flows/telegram_social/telegramReceive.md](./telegramReceive.md) (entrega `media.file_id`)
+- **Skills using this as a tool**: agents with `input-tools` (typically after
+  a `telegramReceive`)
+- **Other nodes that consume this output**: `documentParser` (takes
+  `file_path`/`input_dir` directly)
+- **Architecture docs**: [docs-internal/node-logic-flows/telegram_social/telegramReceive.md](./telegramReceive.md)
+  (delivers `media.file_id`)

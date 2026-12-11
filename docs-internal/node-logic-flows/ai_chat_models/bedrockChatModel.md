@@ -5,23 +5,24 @@
 | **Category** | ai_chat_models |
 | **Backend handler** | [`server/nodes/model/bedrock_chat_model/__init__.py`](../../../server/nodes/model/bedrock_chat_model/__init__.py) (dispatch via `BaseNode.execute()` -> `@Operation("chat")` in [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)) |
 | **AI service** | [`server/services/ai.py::AIService.execute_chat`](../../../server/services/ai.py) |
-| **Tests** | [`server/tests/nodes/test_ai_chat_models.py`](../../../server/tests/nodes/test_ai_chat_models.py) |
+| **Tests** | [`server/tests/test_chat_model_dual_purpose.py`](../../../server/tests/test_chat_model_dual_purpose.py) (tool wiring), [`server/tests/llm/test_bedrock_provider.py`](../../../server/tests/llm/test_bedrock_provider.py) (provider) |
 | **Skill (if any)** | n/a |
-| **Dual-purpose tool** | yes — tool name `bedrock_chat_model` (asesor/advisor: un modelo más fuerte que guía el razonamiento del agente) |
+| **Dual-purpose tool** | yes — tool name `bedrock_chat_model` (advisor: a stronger model that guides the agent's reasoning) |
 
 ## Purpose
 
-Anthropic Claude servido por AWS Bedrock — facturado por AWS, con ids de
-inference profile region-scoped (`us.anthropic.*`). Mismos knobs que el nodo
-first-party Claude (`anthropicChatModel`) MENOS `top_k`: `top_k` se declara
-allá pero nadie lo lee en el execution path y las generaciones 4.7+ lo
-rechazan — no se hereda. Aporta los knobs de thinking extendido.
+Anthropic Claude served by AWS Bedrock — billed through AWS, with region-scoped
+inference profile ids (`us.anthropic.*`). Same knobs as the first-party Claude
+node (`anthropicChatModel`) with two differences: `top_k` is not carried over
+(declared there but read by nothing on the execution path, and rejected by the
+4.7+ generations), and the inherited `top_p` field is inert — `AIService.execute_chat`
+never reads it. Brings the extended-thinking knobs.
 
 ## Inputs (handles)
 
 | Handle | Connection type | Required | Purpose |
 |--------|-----------------|----------|---------|
-| `input-main` | main | no | Upstream data; no se consume directamente |
+| `input-main` | main | no | Upstream data; not consumed directly |
 
 ## Parameters
 
@@ -29,21 +30,39 @@ rechazan — no se hereda. Aporta los knobs de thinking extendido.
 |------|------|---------|----------|---------------------|-------------|
 | `prompt` | string | `""` | yes | - | User message |
 | `system_prompt` | string | `""` | no | - | System prompt |
-| `model` | string | `""` (inyectado) | no | - | Id de inference profile Bedrock (`us.anthropic.*`) |
+| `model` | string | `""` (injected) | no | - | Bedrock inference profile id (`us.anthropic.*`) |
 | `temperature` | number\|null | `null` | no | - | |
 | `max_tokens` | number\|null | `null` | no | - | |
-| `top_p` | number\|null | `null` | no | - | |
-| `thinking_enabled` | boolean | `false` | no | - | Thinking extendido Claude |
+| `top_p` | number\|null | `1.0` | no | - | Inert on this node: declared via the inherited `ChatModelParams` but `AIService.execute_chat` never reads it |
+| `thinking_enabled` | boolean | `false` | no | - | Claude extended thinking |
 | `thinking_budget` | number\|null | `2048` | no | `thinking_enabled=[true]` | 1024-16000 |
-| `api_key` | string\|null | `null` (inyectada) | no | - | `auth_service.get_api_key('bedrock', 'default')` |
+| `api_key` | string\|null | `null` (injected) | no | - | `auth_service.get_api_key('bedrock', 'default')` |
 
-(Sin `top_k` — decisión de diseño documentada en `BedrockChatModelParams`.)
+(No `top_k` — design decision documented on `BedrockChatModelParams`. `top_p`
+is still declared by the inherited base but is equally unread.)
 
 ## Outputs (handles)
 
 | Handle | Shape | Description |
 |--------|-------|-------------|
 | `output-model` | object | Model output; standard envelope payload |
+
+### Output payload (TypeScript shape)
+
+```ts
+{
+  response: string;
+  thinking: string | null;     // Claude extended thinking content, if enabled
+  thinking_enabled: boolean;
+  model: string;
+  provider: 'bedrock';
+  finish_reason: string;
+  timestamp: string;
+  input: { prompt: string; system_prompt: string };
+}
+```
+
+Wrapped in `{ success, node_id, node_type, result, execution_time }`.
 
 ## Logic Flow
 
@@ -55,50 +74,54 @@ flowchart TD
   C -- error --> E[Error envelope]
 ```
 
-(El flujo interno es el de la familia chat model: `ChatModelBase.chat` →
-`AIService.execute_chat`; ver [cerebrasChatModel.md](./cerebrasChatModel.md).)
+(The internal flow is the chat-model family one: `ChatModelBase.chat` →
+`AIService.execute_chat`; see [cerebrasChatModel.md](./cerebrasChatModel.md).)
 
 ## Decision Logic
 
-- **Advisor pattern** (tool_description): el agente lo llama AL INICIO de una
-  tarea compleja (plan), AL ATASCARSE (errores recurrentes) y ANTES de
-  declarar done (sanity check) — UNA pregunta focalizada en `prompt` con el
-  contexto necesario: el asesor NO ve la conversación del agente. El agente
-  NO debe fijar `model`/`api_key`/`temperature` — los configuró el operador.
-- **`top_k` ausente**: declarado en `anthropicChatModel` pero leído por nada;
-  rechazado por las generaciones 4.7+.
-- **Error paths**: los de la familia chat model (credencial inválida, API
-  error) vía `AIService`.
+- **Advisor pattern** (tool_description): the agent calls it at the START of a
+  complex task (plan), when STUCK (recurring errors) and BEFORE declaring done
+  (sanity check) — ONE focused question in `prompt` with the needed context:
+  the advisor does NOT see the agent's conversation. The agent must NOT set
+  `model`/`api_key`/`temperature` — the operator configured those.
+- **`top_k` absent / `top_p` inert**: `top_k` is declared on
+  `anthropicChatModel` but read by nothing; `top_p` is inherited here but also
+  unread by `AIService.execute_chat` — neither reaches the Bedrock call.
+- **Error paths**: the chat-model family ones (invalid credential, API
+  error) via `AIService`.
 
 ## Side Effects
 
-- **Database writes**: tracking de costo del envelope estándar
-- **Broadcasts**: estándar del executor de nodos
-- **External API calls**: AWS Bedrock runtime (región configurada en la
-  credencial/entorno AWS)
-- **File I/O**: ninguna
-- **Subprocess**: ninguno
+- **Database writes**: none on the bare chat path (no cost metrics are written;
+  `OperationSpec.cost` is metadata no executor consumes).
+- **Broadcasts**: standard node-executor broadcasts
+- **External API calls**: AWS Bedrock runtime (region configured in the
+  credential/AWS environment)
+- **File I/O**: none
+- **Subprocess**: none
 
 ## External Dependencies
 
-- **Credentials**: `BedrockCredential` (AWS — key de Bedrock en el modal de
-  credenciales + configuración AWS de región)
+- **Credentials**: `BedrockCredential` (AWS — Bedrock key in the credentials
+  modal + AWS region configuration)
 - **Services**: AWS Bedrock (region-scoped inference profiles `us.anthropic.*`)
-- **Python packages**: SDK Bedrock vía `AIService`
-- **Environment variables**: las de la cadena de credenciales AWS estándar
+- **Python packages**: Bedrock SDK via `AIService` (`boto3`, loaded lazily by
+  the provider)
+- **Environment variables**: the standard AWS credential chain ones
 
 ## Edge cases & known limits
 
-- Sin `top_k` (no se hereda de la familia Claude first-party).
-- `thinking_budget` acotado 1024-16000 y solo visible con
+- No `top_k` (not inherited from the first-party Claude family); `top_p` is
+  declared but inert.
+- `thinking_budget` clamped 1024-16000 and only visible with
   `thinking_enabled=true`.
-- Como asesor (tool), el agente no ve el contexto de su conversación — hay
-  que pasarlo en `prompt`.
+- As an advisor (tool), the agent does not see its conversation context — it
+  must be passed in `prompt`.
 
 ## Related
 
-- **Skills using this as a tool**: n/a (se cablea como herramienta del agente)
-- **Other nodes that consume this output**: agentes (`input-tools`), nodos
-  downstream
-- **Architecture docs**: [cerebrasChatModel.md](./cerebrasChatModel.md) (misma
-  familia), [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)
+- **Skills using this as a tool**: n/a (wired as an agent tool)
+- **Other nodes that consume this output**: agents (`input-tools`), downstream
+  nodes
+- **Architecture docs**: [cerebrasChatModel.md](./cerebrasChatModel.md) (same
+  family), [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)
