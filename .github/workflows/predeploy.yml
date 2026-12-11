@@ -84,6 +84,8 @@ jobs:
         run: |
           uv pip install --system pytest pytest-asyncio pyyaml
           python -m pytest cli/tests/ -v
+      - name: Node docs contract (every node has a frozen logic-flow card)
+        run: python -m cli docs nodes --check
 
   test-build-start:
     name: Build + start (${{ matrix.os }})
