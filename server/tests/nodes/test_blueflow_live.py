@@ -1,15 +1,19 @@
-"""LIVE tests for the Blue Process nodes against the deployed instance.
+"""LIVE tests for the Blue Process nodes against a deployed instance.
 
 Hit with an explicit API key + URL via env:
     BLUEFLOW_API_KEY=... BLUEFLOW_API_URL=https://... uv run pytest -m live tests/nodes/test_blueflow_live.py -v
 
-READ-ONLY by design: every operation here is a GET. Write operations
-(create/complete/reject/comment) run against the seeded local instance,
-never against production data.
+Read tests run wherever ``BLUEFLOW_API_URL`` points.
 
-The nodes run through the real executor path (harness), with the
-credential resolved through the container exactly like production —
-only the key/URL come from env instead of the credentials DB.
+The record-lifecycle class performs WRITES (create / comment / complete)
+wherever ``BLUEFLOW_API_URL`` points — there is no local-vs-production
+distinction the tests can make, so writes additionally require an explicit
+opt-in env flag:
+
+    BLUEFLOW_WRITE=1 uv run pytest -m live tests/nodes/test_blueflow_live.py -v
+
+Without that flag the lifecycle class skips. Creating a record may notify
+the assigned users, and v1 has no delete — run it deliberately.
 """
 
 from __future__ import annotations
@@ -24,10 +28,16 @@ pytestmark = [pytest.mark.node_contract, pytest.mark.live]
 
 _BASE = os.environ.get("BLUEFLOW_API_URL", "")
 _KEY = os.environ.get("BLUEFLOW_API_KEY", "")
+_WRITE_OPT_IN = os.environ.get("BLUEFLOW_WRITE", "") == "1"
 
 requires_creds = pytest.mark.skipif(
     not (_BASE and _KEY),
     reason="BLUEFLOW_API_URL / BLUEFLOW_API_KEY not set",
+)
+requires_write_opt_in = pytest.mark.skipif(
+    not (_BASE and _KEY and _WRITE_OPT_IN),
+    reason="writes need BLUEFLOW_API_URL/KEY plus BLUEFLOW_WRITE=1 — "
+    "they run wherever BLUEFLOW_API_URL points",
 )
 
 
@@ -105,14 +115,15 @@ class TestBlueflowLive:
         assert a["result"]["status_code"] == t["result"]["status_code"] == 200
 
 
-@requires_creds
+@requires_write_opt_in
 class TestBlueflowLiveRecordLifecycle:
-    """WRITE path — run deliberately against an instance you own.
+    """WRITE path — double-gated: ``-m live`` AND ``BLUEFLOW_WRITE=1``.
 
     Creates a clearly-labelled test record, comments and completes its
-    first active node, and verifies the state change end to end. v1 has
-    no delete: the record stays behind and should be removed from the
-    Blueflow UI afterwards. Creating it may notify the assigned users.
+    first active node, and verifies the state change end to end. Writes
+    land wherever ``BLUEFLOW_API_URL`` points — on production they show
+    up in the org and may notify assigned users. v1 has no delete: the
+    record stays behind and should be removed from the Blueflow UI.
     """
 
     async def test_create_comment_complete_lifecycle(self, harness):

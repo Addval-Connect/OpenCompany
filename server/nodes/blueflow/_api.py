@@ -70,7 +70,10 @@ OPERATIONS: Dict[str, Dict[str, Any]] = {
 
 
 def api_operations() -> tuple:
-    """Sorted operation names — the tool node's ``operation`` enum."""
+    """Sorted operation names from the matrix — the parity anchor the
+    tool's ``operation`` Literal is tested against (an op added here
+    without updating the Literal fails ``test_blueflow.py`` instead of
+    being silently unreachable from agents)."""
     return tuple(sorted(OPERATIONS))
 
 
@@ -79,6 +82,12 @@ def resolve_base(api_url: str = "", stored_url: str = "") -> str:
     in Credentials, then the default. Always suffixed with ``/api/v1``."""
     url = (api_url or stored_url or DEFAULT_API_URL).rstrip("/")
     return f"{url}/api/v1"
+
+
+def _human_list(items: list) -> str:
+    """``['record_id']`` -> ``record_id``; two ids join with ' y ' — the
+    phrasing the original per-op guards used."""
+    return items[0] if len(items) == 1 else " y ".join(items)
 
 
 async def perform(
@@ -110,8 +119,9 @@ async def perform(
     }
     missing = [name for name in spec.get("requires", ()) if not values[name]]
     if missing:
+        verb = "es requerido" if len(missing) == 1 else "son requeridos"
         raise NodeUserError(
-            f"{', '.join(missing)} es requerido para {operation}"
+            f"{_human_list(missing)} {verb} para {operation}"
         )
 
     url = f"{base_url}{spec['path'].format(**values)}"

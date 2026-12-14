@@ -257,3 +257,28 @@ class TestBlueflowTool:
             asyncio.run(call())
 
         assert "Operación desconocida" in str(exc_info.value)
+
+    def test_tool_operation_literal_tracks_the_shared_matrix(self):
+        """The drift-trap guard: the tool's Literal must enumerate exactly
+        the shared matrix — an op added to ``OPERATIONS`` without updating
+        the Literal (or vice versa) fails here instead of being silently
+        unreachable from agents."""
+        import typing
+
+        from nodes.blueflow import _api
+        from nodes.blueflow.blueflow_tool import BlueflowToolOperation
+
+        assert tuple(sorted(typing.get_args(BlueflowToolOperation))) == (
+            _api.api_operations()
+        )
+
+    async def test_two_missing_ids_use_the_original_phrasing(self, harness):
+        """complete_node sin ids -> 'record_id y node_id son requeridos'
+        (el formato del dispatch original, no una lista con comas)."""
+        with patched_container(auth_api_keys=_KEYS):
+            result = await harness.execute(
+                "blueflowAction", {"operation": "complete_node"}
+            )
+
+        harness.assert_envelope(result, success=False)
+        assert "record_id y node_id son requeridos" in result["error"]
