@@ -68,9 +68,19 @@ measured reason.
 - Writes one file per clip into `<workspace>/audio/` via `write_audio`
   (atomic, random-suffixed filename, no collisions across runs)
 - Records an `APIUsageMetric` keyed on the provider id, in that provider's
-  own billing unit (characters for all three current TTS providers)
+  own billing unit (characters for all four current TTS providers —
+  OpenAI, OpenRouter and Sarvam bill characters; ElevenLabs too)
 
 ## Edge cases
+
+- **OpenRouter (Qwen-Audio TTS)**: `openrouter` rides the OpenAI-compatible
+  `/audio/speech` route. Default model `qwen/qwen-audio-3.1-tts-flash`,
+  default voice `Emily_v3.1`; ~153 voices on flash (multilingual, locale
+  suffixes like `_pt_br`), 4 on plus, none on `next` — the prompt-driven
+  `-tts-next` model answers any `voice` value with a 400, so the field is
+  **omitted entirely** (capability `supports_voice`, default `true`) and
+  the speaker is described inside `input`. Output formats are `mp3`/`pcm`
+  only (no ogg); `speed` range 0.5–2.0.
 
 - **Several clips**: Sarvam splits long input into standalone files. Each has
   its own container header, so byte-concatenation produces audio that plays

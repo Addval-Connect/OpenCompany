@@ -128,6 +128,11 @@ class SttResult:
     request_id: Optional[str] = None
     billed_units: Optional[float] = None
     billed_unit: str = ""
+    # True when the caller asked for translation but the provider cannot
+    # translate: the text came back in the original language (OpenRouter
+    # publishes no /audio/translations route). Surfaced on the node output
+    # so a workflow can branch on it instead of silently misreading.
+    translate_fell_back: bool = False
 
 
 @dataclass

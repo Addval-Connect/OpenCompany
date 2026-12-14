@@ -56,10 +56,21 @@ envelope the file widget used to emit. All three route through
 ## Side effects
 
 - Records an `APIUsageMetric` keyed on the provider id, in that provider's
-  own billing unit — seconds for OpenAI / Groq / Sarvam, **minutes** for
-  Deepgram (converted by the provider module, not by shared code)
+  own billing unit — seconds for OpenAI / Groq / OpenRouter / Sarvam,
+  **minutes** for Deepgram (converted by the provider module, not by shared
+  code; OpenRouter's response carries no duration, so the node probes the
+  file on disk for billing)
 
 ## Edge cases
+
+- **OpenRouter**: rides OpenAI's multipart transcription route at its own
+  base URL with the shared chat key — models `openai/whisper-large-v3-turbo`
+  (default), `whisper-large-v3`, `whisper-1`; ogg accepted (Telegram voice
+  notes go in directly). OpenRouter publishes no `/audio/translations`
+  route, so `translate=True` **degrades to in-language transcription** (a
+  warning is logged and the output carries `translate_fell_back: true`);
+  response formats are `json`/`text` only and the response carries no
+  duration, so billing probes the file on disk.
 
 - **Path traversal — fixed.** The predecessor joined a user-supplied path
   onto the workspace root unchecked, so `audio_file="../../credentials.db"`
