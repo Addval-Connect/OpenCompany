@@ -146,6 +146,9 @@ class BlueflowToolNode(ActionNode):
     annotations = {"destructive": False, "readonly": False, "open_world": True}
     task_queue = TaskQueue.REST_API
     usable_as_tool = True
+    # The LLM-facing tool name — the snake_case form of the node type,
+    # matching the skill's ``allowed-tools`` token (blueflow-tool-skill).
+    tool_name = "blueflow_tool"
 
     Params = BlueflowToolParams
     Output = BlueflowToolOutput

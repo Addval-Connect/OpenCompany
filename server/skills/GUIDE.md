@@ -20,6 +20,7 @@ server/skills/
 ├── autonomous/               # Autonomous agent patterns
 │     code-mode-skill, agentic-loop-skill, progressive-discovery-skill,
 │     error-recovery-skill, multi-tool-orchestration-skill
+├── blueflow/                 # blueflow-tool-skill (Blue Process v1 API)
 ├── cloudflare/               # cloudflare-skill (cf CLI)
 ├── coding_agent/             # Code execution skills
 │     python-skill, javascript-skill, monty-skill, file-read-skill,
