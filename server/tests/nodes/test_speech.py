@@ -605,20 +605,42 @@ class TestOpenRouterWireShape:
     @respx.mock
     async def test_translate_falls_back_to_transcription(self, harness, tmp_path):
         """OpenRouter publishes no ``/audio/translations`` route; the request
-        must land on the transcription endpoint rather than 404."""
+        lands on the transcription endpoint and the output says so."""
         ctx, name = _clip(harness, tmp_path)
         route = respx.post(self.STT_URL).mock(
             return_value=httpx.Response(200, json={"text": "hi"})
         )
 
         with patched_container(auth_api_keys=_KEYS), patched_pricing():
-            await harness.execute(
+            result = await harness.execute(
                 "speechToText",
                 {"provider": "openrouter", "audio_file": name, "translate": True},
                 context=ctx,
             )
 
+        harness.assert_envelope(result, success=True)
         assert route.calls.last.request.url.path.endswith("/audio/transcriptions")
+        # The workflow can branch on this instead of silently misreading
+        # an in-language transcript as a translation.
+        assert result["result"]["translate_fell_back"] is True
+
+    @respx.mock
+    async def test_plain_transcription_does_not_flag_a_translate_fallback(
+        self, harness, tmp_path
+    ):
+        ctx, name = _clip(harness, tmp_path)
+        respx.post(self.STT_URL).mock(
+            return_value=httpx.Response(200, json={"text": "hola"})
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            result = await harness.execute(
+                "speechToText", {"provider": "openrouter", "audio_file": name},
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=True)
+        assert result["result"]["translate_fell_back"] is False
 
 
 # ============================================================================

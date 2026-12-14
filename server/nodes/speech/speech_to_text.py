@@ -130,6 +130,10 @@ class SpeechToTextOutput(BaseModel):
     duration_seconds: Optional[float] = None
     words: List[Dict[str, Any]] = Field(default_factory=list)
     segments: List[Dict[str, Any]] = Field(default_factory=list)
+    # True when translate=True was requested but the provider cannot
+    # translate (OpenRouter publishes no translations route): the text came
+    # back in the original language.
+    translate_fell_back: bool = False
     provider: str = ""
     stt_model: str = ""
     request_id: Optional[str] = None
@@ -230,6 +234,7 @@ class SpeechToTextNode(ActionNode):
                 for w in result.words
             ],
             segments=result.segments,
+            translate_fell_back=result.translate_fell_back,
             provider=provider,
             stt_model=model,
             request_id=result.request_id,

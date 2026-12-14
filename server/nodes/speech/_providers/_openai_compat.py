@@ -149,7 +149,8 @@ class OpenAISpeechProvider(HttpSpeechProvider):
         translate = req.translate and speech_config.supports(
             self.provider_name, "stt", "supports_translate", model=model
         )
-        if req.translate and not translate:
+        fell_back = bool(req.translate) and not translate
+        if fell_back:
             logger.warning(
                 "model cannot translate; transcribing in-language instead",
                 provider=self.provider_name,
@@ -190,8 +191,14 @@ class OpenAISpeechProvider(HttpSpeechProvider):
             # Plain-text mode carries no metadata at all -- no duration, so
             # no billable unit either. The node falls back to probing the
             # audio it already has on disk.
-            return SttResult(text=response.text.strip(), billed_unit="seconds")
-        return self._parse_json_transcript(response.json())
+            return SttResult(
+                text=response.text.strip(),
+                billed_unit="seconds",
+                translate_fell_back=fell_back,
+            )
+        result = self._parse_json_transcript(response.json())
+        result.translate_fell_back = fell_back
+        return result
 
     # ------------------------------------------------------------------
     # helpers

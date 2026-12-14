@@ -25,9 +25,11 @@ from .telegram_send import TelegramSendParams
 
 # Outgoing media values that are handed to the Bot API verbatim: HTTP(S)
 # URLs (the API fetches them) and Telegram file_ids — which never contain a
-# path separator, so a string with a slash is a filesystem path, not a
-# file_id.
-_PASSTHROUGH_PREFIXES = ("http://", "https://", "tg://")
+# path separator or a dot, so a string with either is a filesystem path, not
+# a file_id. Deep links (`tg://`) are deliberately NOT accepted: the Bot API
+# cannot use them as media, so they surface as the clear workspace error
+# instead of travelling to a guaranteed Bad Request.
+_PASSTHROUGH_PREFIXES = ("http://", "https://")
 
 # Containers the Bot API accepts for ``sendVoice``: .ogg encoded with Opus,
 # .mp3 or .m4a. Anything else uploads but renders as an unplayable bubble,
