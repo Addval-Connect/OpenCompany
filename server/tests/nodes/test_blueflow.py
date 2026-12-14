@@ -14,6 +14,7 @@ Connection facade speaks plain httpx) and the credential store via
 from __future__ import annotations
 
 import json
+from datetime import date
 
 import httpx
 import pytest
@@ -149,9 +150,11 @@ class TestBlueflowTool:
         assert route.calls.last.request.headers["authorization"] == "Bearer bf-test"
 
     @respx.mock
-    async def test_create_record_builds_the_body_from_flat_fields(self, harness):
+    async def test_create_record_sends_the_v1_wire_contract(self, harness):
+        """v1 exige processId/name/startDate (y startDate por defecto es
+        hoy); fields no existe en la creación."""
         route = respx.post(f"{BASE}/records").mock(
-            return_value=httpx.Response(201, json={"id": "r-1"})
+            return_value=httpx.Response(201, json={"_id": "r-1"})
         )
 
         with patched_container(auth_api_keys=_KEYS):
@@ -161,15 +164,30 @@ class TestBlueflowTool:
                     "operation": "create_record",
                     "process_id": "p-1",
                     "record_name": "Expediente 7",
-                    "fields": {"cliente": "ACME"},
+                    "start_date": "2026-12-14",
                 },
             )
 
         assert json.loads(route.calls.last.request.content) == {
             "processId": "p-1",
             "name": "Expediente 7",
-            "fields": {"cliente": "ACME"},
+            "startDate": "2026-12-14",
         }
+
+    @respx.mock
+    async def test_create_record_defaults_start_date_to_today(self, harness):
+        route = respx.post(f"{BASE}/records").mock(
+            return_value=httpx.Response(201, json={"_id": "r-1"})
+        )
+
+        with patched_container(auth_api_keys=_KEYS):
+            await harness.execute(
+                "blueflowTool",
+                {"operation": "create_record", "process_id": "p-1", "record_name": "x"},
+            )
+
+        body = json.loads(route.calls.last.request.content)
+        assert body["startDate"] == date.today().isoformat()
 
     async def test_create_record_requires_process_id(self, harness):
         with patched_container(auth_api_keys=_KEYS):
@@ -179,6 +197,16 @@ class TestBlueflowTool:
 
         harness.assert_envelope(result, success=False)
         assert "process_id" in result["error"].lower()
+
+    async def test_reject_node_requires_a_comment(self, harness):
+        with patched_container(auth_api_keys=_KEYS):
+            result = await harness.execute(
+                "blueflowTool",
+                {"operation": "reject_node", "record_id": "r-1", "node_id": "n-1"},
+            )
+
+        harness.assert_envelope(result, success=False)
+        assert "comment" in result["error"].lower()
 
     @respx.mock
     async def test_comment_node_sends_the_flat_comment(self, harness):

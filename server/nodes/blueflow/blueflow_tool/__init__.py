@@ -34,6 +34,7 @@ Operations (mirrors /api/v1/*):
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -95,13 +96,13 @@ class BlueflowToolParams(BaseModel):
         default="",
         description="Name for the new record (create_record)",
     )
-    fields: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Arbitrary field values for the new record (create_record)",
+    start_date: str = Field(
+        default="",
+        description="Start date for the new record, ISO yyyy-mm-dd (create_record; defaults to today)",
     )
     comment: str = Field(
         default="",
-        description="Comment text (complete_node, reject_node, comment_node)",
+        description="Comment text (complete_node, comment_node; REQUIRED for reject_node)",
     )
     webhook_url: str = Field(
         default="",
@@ -182,19 +183,28 @@ class BlueflowToolNode(ActionNode):
     def _build_body(params: BlueflowToolParams) -> Optional[Dict[str, Any]]:
         """Body for the POST operations, built from the flat fields.
 
-        ``create_record`` is the one operation whose required id rides
-        *inside* the body rather than the URL, so it is validated here.
+        Matches the v1 wire contract exactly: create_record needs
+        ``processId``/``name``/``startDate`` (the API ignores extra keys);
+        reject_node demands a comment; complete and comment take an
+        optional/required comment respectively.
         """
         op = params.operation
         if op == "create_record":
             if not params.process_id.strip():
                 raise NodeUserError("process_id es requerido para create_record")
+            start_date = params.start_date.strip() or date.today().isoformat()
             return {
                 "processId": params.process_id.strip(),
                 "name": params.record_name,
-                "fields": params.fields or {},
+                "startDate": start_date,
             }
-        if op in ("complete_node", "reject_node", "comment_node"):
+        if op == "reject_node":
+            if not params.comment.strip():
+                raise NodeUserError("comment es requerido para reject_node")
+            return {"comment": params.comment}
+        if op in ("complete_node", "comment_node"):
+            if op == "comment_node" and not params.comment.strip():
+                raise NodeUserError("comment es requerido para comment_node")
             return {"comment": params.comment} if params.comment else {}
         if op == "register_webhook":
             if not params.webhook_url.strip():
