@@ -25,7 +25,12 @@ from pydantic import BaseModel, Field, model_validator
 
 from services.plugin import ActionNode, NodeContext, Operation, TaskQueue
 
-from ..model._credentials import GroqCredential, OpenAICredential, SarvamCredential
+from ..model._credentials import (
+    GroqCredential,
+    OpenAICredential,
+    OpenRouterCredential,
+    SarvamCredential,
+)
 from . import _config as speech_config
 from . import _unifier
 from ._base import (
@@ -151,6 +156,7 @@ class SpeechToTextNode(ActionNode):
     credentials = (
         OpenAICredential,
         GroqCredential,
+        OpenRouterCredential,
         DeepgramCredential,
         SarvamCredential,
     )

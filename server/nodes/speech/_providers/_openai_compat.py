@@ -71,12 +71,24 @@ class OpenAISpeechProvider(HttpSpeechProvider):
         body: Dict[str, Any] = {
             "input": req.text,
             "model": model,
-            "voice": req.voice
-            or speech_config.default_voice(self.provider_name)
-            or "alloy",
             "response_format": fmt,
             "speed": req.speed,
         }
+        # Most models want a voice; a prompt-driven one (qwen-audio-3.1-tts-next)
+        # answers any voice value with a 400 -- the speaker is described inside
+        # `input` instead. Capability-gated so hosts that never publish the key
+        # keep the voice field unconditionally.
+        voice = req.voice or speech_config.default_voice(self.provider_name) or "alloy"
+        if speech_config.supports(self.provider_name, "tts", "supports_voice", model=model):
+            body["voice"] = voice
+        else:
+            logger.warning(
+                "model takes no voice; omitting it",
+                provider=self.provider_name,
+                model=model,
+                requested_voice=voice,
+            )
+            voice = ""
         # `instructions` is silently ignored on tts-1 / tts-1-hd rather than
         # rejected, so it is filtered by capability instead of being sent
         # hopefully.
@@ -276,7 +288,7 @@ def _as_str(value: Any) -> str | None:
 # ``"module:Class"`` string for the same reason the LLM specs do -- see
 # services/provider_registry.py.
 
-_COMPAT_STT_PROVIDERS: Tuple[str, ...] = ("openai", "groq")
+_COMPAT_STT_PROVIDERS: Tuple[str, ...] = ("openai", "groq", "openrouter")
 
 
 def _register() -> None:
@@ -306,6 +318,22 @@ def _register() -> None:
                 factory=OpenAISpeechProvider,
                 sdk_exception_refs=("httpx:HTTPError",),
                 client_kwargs={"provider_name": name, "base_url": base},
+            )
+        )
+
+    # OpenRouter serves OpenAI's /audio/speech route over its TTS catalogue
+    # (Qwen-Audio among others), so the same class synthesizes for it too.
+    openrouter_base = speech_config.base_url("openrouter")
+    if openrouter_base:
+        register_tts_provider(
+            TtsProviderSpec(
+                name="openrouter",
+                factory=OpenAISpeechProvider,
+                sdk_exception_refs=("httpx:HTTPError",),
+                client_kwargs={
+                    "provider_name": "openrouter",
+                    "base_url": openrouter_base,
+                },
             )
         )
 

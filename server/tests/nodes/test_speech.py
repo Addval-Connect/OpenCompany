@@ -12,6 +12,7 @@ only an assertion on the outgoing request catches a regression.
 from __future__ import annotations
 
 import base64
+import json
 import struct
 import subprocess
 import sys
@@ -34,6 +35,7 @@ _KEYS = {
     "elevenlabs": "el-test",
     "deepgram": "dg-test",
     "sarvam": "sv-test",
+    "openrouter": "or-test",
 }
 
 
@@ -476,6 +478,147 @@ class TestOpenAIWireShape:
         harness.assert_envelope(result, success=True)
         assert route.called
         assert route.calls.last.request.headers["authorization"] == "Bearer gsk-test"
+
+
+class TestOpenRouterWireShape:
+    """One key, both directions -- the wire OpenRouter actually speaks.
+
+    Verified against OpenRouter's docs and its live
+    ``/api/v1/audio/speech/models`` endpoint (2026-12): transcription rides
+    OpenAI's multipart route at OpenRouter's base URL; synthesis rides
+    OpenAI's ``/audio/speech`` route over the Qwen-Audio TTS family with
+    mp3/pcm output only; ``qwen-audio-3.1-tts-next`` answers any ``voice``
+    value with a 400, so the field must be absent, not empty.
+    """
+
+    TTS_URL = "https://openrouter.ai/api/v1/audio/speech"
+    STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
+
+    def test_config_voice_sets_are_per_model(self):
+        from nodes.speech import _config
+
+        assert _config.voices(
+            "openrouter", model="qwen/qwen-audio-3.1-tts-plus"
+        ) == ["longanlingxin_v3.1", "xunanchuan_v3.1", "longanhuan_v3.1", "longanfengyue_v3.1"]
+        # next publishes no voice list: the speaker is described in `input`.
+        assert _config.voices("openrouter", model="qwen/qwen-audio-3.1-tts-next") == []
+        assert "Emily_v3.1" in _config.voices("openrouter")
+        assert _config.default_voice("openrouter") == "Emily_v3.1"
+
+    @respx.mock
+    async def test_synthesis_hits_the_speech_route_with_a_bearer_key(
+        self, harness, tmp_path
+    ):
+        route = respx.post(self.TTS_URL).mock(
+            return_value=httpx.Response(200, content=b"ID3rawaudio")
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            result = await harness.execute(
+                "textToSpeech",
+                {"provider": "openrouter", "text": "hola"},
+                context=harness.build_context(workspace_dir=str(tmp_path)),
+            )
+
+        harness.assert_envelope(result, success=True)
+        request = route.calls.last.request
+        assert request.headers["authorization"] == "Bearer or-test"
+        body = json.loads(request.content)
+        assert body["model"] == "qwen/qwen-audio-3.1-tts-flash"
+        assert body["voice"] == "Emily_v3.1"
+        assert body["response_format"] == "mp3"
+        audio = result["result"]["audio"]
+        assert audio["kind"] == "audio"
+        assert audio["path"].startswith("audio/")
+
+    @respx.mock
+    async def test_prompt_driven_model_gets_no_voice_field_at_all(self, harness):
+        """``voice`` absent, not empty -- OpenRouter forwards empty strings."""
+        route = respx.post(self.TTS_URL).mock(
+            return_value=httpx.Response(200, content=b"audio")
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            await harness.execute(
+                "textToSpeech",
+                {
+                    "provider": "openrouter",
+                    "text": "A warm narrator says: hello",
+                    "tts_model": "qwen/qwen-audio-3.1-tts-next",
+                },
+            )
+
+        body = json.loads(route.calls.last.request.content)
+        assert body["model"] == "qwen/qwen-audio-3.1-tts-next"
+        assert "voice" not in body
+
+    @respx.mock
+    async def test_explicit_voice_and_speed_reach_the_body(self, harness):
+        route = respx.post(self.TTS_URL).mock(
+            return_value=httpx.Response(200, content=b"audio")
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            await harness.execute(
+                "textToSpeech",
+                {
+                    "provider": "openrouter",
+                    "text": "hi",
+                    "voice": "Luna_v3.1",
+                    "speed": 1.2,
+                },
+            )
+
+        body = json.loads(route.calls.last.request.content)
+        assert body["voice"] == "Luna_v3.1"
+        assert body["speed"] == 1.2
+
+    @respx.mock
+    async def test_transcription_is_multipart_at_openrouters_host(
+        self, harness, tmp_path
+    ):
+        ctx, name = _clip(harness, tmp_path)
+        route = respx.post(self.STT_URL).mock(
+            return_value=httpx.Response(
+                200, json={"text": "hola equipo", "usage": {"duration": 2.0}}
+            )
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            result = await harness.execute(
+                "speechToText",
+                {
+                    "provider": "openrouter",
+                    "audio_file": name,
+                    "stt_model": "openai/whisper-large-v3-turbo",
+                },
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=True)
+        request = route.calls.last.request
+        assert request.headers["authorization"] == "Bearer or-test"
+        assert request.headers["content-type"].startswith("multipart/")
+        assert b"openai/whisper-large-v3-turbo" in request.content
+        assert result["result"]["transcript"] == "hola equipo"
+
+    @respx.mock
+    async def test_translate_falls_back_to_transcription(self, harness, tmp_path):
+        """OpenRouter publishes no ``/audio/translations`` route; the request
+        must land on the transcription endpoint rather than 404."""
+        ctx, name = _clip(harness, tmp_path)
+        route = respx.post(self.STT_URL).mock(
+            return_value=httpx.Response(200, json={"text": "hi"})
+        )
+
+        with patched_container(auth_api_keys=_KEYS), patched_pricing():
+            await harness.execute(
+                "speechToText",
+                {"provider": "openrouter", "audio_file": name, "translate": True},
+                context=ctx,
+            )
+
+        assert route.calls.last.request.url.path.endswith("/audio/transcriptions")
 
 
 # ============================================================================

@@ -9,9 +9,9 @@ converts to a declarative ``TelegramCredential``.
 
 from __future__ import annotations
 
-from typing import Any, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from services.plugin import ActionNode, NodeContext, Operation, TaskQueue
 
@@ -39,7 +39,7 @@ class TelegramSendParams(BaseModel):
     )
 
     # ===== MESSAGE TYPE =====
-    message_type: Literal["text", "photo", "document", "location", "contact"] = Field(
+    message_type: Literal["text", "photo", "document", "voice", "audio", "location", "contact"] = Field(
         default="text",
         description="Type of message to send",
     )
@@ -54,12 +54,16 @@ class TelegramSendParams(BaseModel):
         },
     )
 
-    # ===== MEDIA (photo / document) =====
-    media_url: str = Field(
+    # ===== MEDIA (photo / document / voice / audio) =====
+    # Accepts a URL, a Telegram file_id, a workspace path, or an upstream
+    # FileRef/AudioRef dict (the shape textToSpeech hands forward); the
+    # before-validator flattens the dict to its path so both the node and the
+    # direct socket path see one shape.
+    media_url: Union[str, Dict[str, Any]] = Field(
         default="",
-        description="URL of the media file or file_id from previous message",
+        description="Media file: URL, Telegram file_id, workspace path, or a FileRef from an upstream node",
         json_schema_extra={
-            "displayOptions": {"show": {"message_type": ["photo", "document"]}},
+            "displayOptions": {"show": {"message_type": ["photo", "document", "voice", "audio"]}},
         },
     )
     caption: str = Field(
@@ -67,7 +71,17 @@ class TelegramSendParams(BaseModel):
         description="Optional caption for media",
         json_schema_extra={
             "rows": 2,
-            "displayOptions": {"show": {"message_type": ["photo", "document"]}},
+            "displayOptions": {"show": {"message_type": ["photo", "document", "voice", "audio"]}},
+        },
+    )
+    # Optional and None by default so the handler can distinguish "user
+    # omitted it" from "user set 0 deliberately"; the Bot API derives the
+    # duration itself when the field is absent.
+    duration: Optional[int] = Field(
+        default=None,
+        description="Audio duration in seconds (optional; Telegram measures it when omitted)",
+        json_schema_extra={
+            "displayOptions": {"show": {"message_type": ["voice", "audio"]}},
         },
     )
 
@@ -119,7 +133,7 @@ class TelegramSendParams(BaseModel):
         default="Auto",
         description=("Auto converts LLM markdown to Telegram HTML. " "Empty string = no parse mode (raw text)."),
         json_schema_extra={
-            "displayOptions": {"show": {"message_type": ["text", "photo", "document"]}},
+            "displayOptions": {"show": {"message_type": ["text", "photo", "document", "voice", "audio"]}},
             "uiHints": {
                 "options": [
                     {"name": "Auto", "value": "Auto"},
@@ -141,6 +155,19 @@ class TelegramSendParams(BaseModel):
     )
 
     model_config = ConfigDict(extra="ignore")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_file_ref(cls, data: Any) -> Any:
+        """An upstream FileRef/AudioRef (textToSpeech's ``audio`` output)
+        arrives as a dict; only its ``path`` matters for sending, so flatten
+        it here — one shape for the node, the socket path and the service."""
+        if isinstance(data, dict):
+            media = data.get("media_url")
+            if isinstance(media, dict):
+                data = dict(data)
+                data["media_url"] = str(media.get("path") or "")
+        return data
 
 
 class TelegramSendOutput(BaseModel):
@@ -168,7 +195,7 @@ class TelegramSendNode(ActionNode):
     display_name = "Telegram Send"
     subtitle = "Send Message"
     group = ("social",)
-    description = "Send text, photo, document, location, or contact via Telegram bot"
+    description = "Send text, photo, document, voice, audio, location, or contact via Telegram bot"
     component_kind = "square"
     handles = (
         {"name": "input-main", "kind": "input", "position": "left", "label": "Input", "role": "main"},
@@ -196,12 +223,13 @@ class TelegramSendNode(ActionNode):
             )
 
         # Validation + dispatch live in _send.py so the WebSocket command path
-        # cannot drift from this one.
+        # cannot drift from this one. ctx is what lets a local workspace file
+        # (an upstream textToSpeech output) resolve into a real upload.
         from ._send import perform_send, resolve_chat_id
 
         chat_id = await resolve_chat_id(service, params)
         mt = params.message_type
-        result = await perform_send(service, chat_id, params)
+        result = await perform_send(service, chat_id, params, ctx=ctx)
 
         log.info(
             f"[Telegram] Message sent: type={mt}, chat={chat_id}, " f"msg_id={result.get('message_id')}",

@@ -597,10 +597,10 @@ class TestDisplayOptionsEnrichment:
         username = spec["inputs"]["properties"]["username"]
         assert username["displayOptions"]["show"]["operation"] == ["by_username"]
 
-    def test_telegram_send_media_shown_for_photo_document(self):
+    def test_telegram_send_media_shown_for_photo_document_voice_audio(self):
         spec = get_node_spec("telegramSend")
         media_url = spec["inputs"]["properties"]["media_url"]
-        assert media_url["displayOptions"]["show"]["message_type"] == ["photo", "document"]
+        assert media_url["displayOptions"]["show"]["message_type"] == ["photo", "document", "voice", "audio"]
 
     def test_telegram_send_text_shown_for_text_type(self):
         spec = get_node_spec("telegramSend")
