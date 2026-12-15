@@ -15,7 +15,7 @@ runs:
     # Node is a CI-only convenience: bun runs vite / vitest / eslint on it
     # when present (their bins carry node shebangs), which sidesteps the
     # open bun-runtime bugs in vitest and eslint. Nothing shipped needs
-    # Node: the sidecar, the plugin CLIs and the `company` shim run on bun.
+    # Node: the plugin CLIs and the `company` shim run on bun.
     # (vite, vitest, eslint run on
     # node via shebang; bun is package manager + script runner only).
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

@@ -17,7 +17,7 @@ the autonomous skill pack.
 
 ## What is unique to this node
 
-- **Intended tool set**: code executors + filesystem + HTTP, typically
+- **Intended tool set**: processManager + filesystem + HTTP, typically
   combined so the agent writes code to orchestrate other tools.
 - **Intended skills**: `server/skills/autonomous/` (code-mode-skill,
   agentic-loop-skill, progressive-discovery-skill, error-recovery-skill,

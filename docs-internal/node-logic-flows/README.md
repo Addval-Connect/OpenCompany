@@ -113,12 +113,8 @@ match its doc here, and each doc must still describe what the code does.
 - [File Read (`fileRead`)](./code_fs_process/fileRead.md)
 - [FS Search (`fsSearch`)](./code_fs_process/fsSearch.md)
 - [Gallery (`gallery`)](./code_fs_process/gallery.md)
-- [JavaScript Executor (`javascriptExecutor`)](./code_fs_process/javascriptExecutor.md)
-- [Monty Executor (`montyExecutor`)](./code_fs_process/montyExecutor.md)
 - [Process Manager (`processManager`)](./code_fs_process/processManager.md)
-- [Python Executor (`pythonExecutor`)](./code_fs_process/pythonExecutor.md)
 - [Shell (`shell`)](./code_fs_process/shell.md)
-- [TypeScript Executor (`typescriptExecutor`)](./code_fs_process/typescriptExecutor.md)
 
 ### discord
 
