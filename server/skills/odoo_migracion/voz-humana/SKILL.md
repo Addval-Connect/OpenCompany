@@ -5,6 +5,8 @@ metadata:
   author: addval
   version: "1.0"
   category: odoo_migracion
+  icon: "🗣️"
+  color: "#1a6fc4"
 
 ---
 
