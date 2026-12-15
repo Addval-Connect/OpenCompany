@@ -34,6 +34,8 @@ from services.plugin import (
 )
 from services.plugin.credential import ApiKeyCredential, ProbeResult
 
+from .._api import perform, resolve_base
+
 
 # ─── Credential ──────────────────────────────────────────────────────────────
 
@@ -211,85 +213,32 @@ class BlueflowActionNode(ActionNode):
     Params = BlueflowActionParams
     Output = BlueflowActionOutput
 
-    def _base(self, params: BlueflowActionParams, secrets: Optional[Dict[str, Any]] = None) -> str:
-        # Prefer params.api_url; fall back to the URL saved in Credentials
-        url = params.api_url or (secrets or {}).get("blueflow_api_url") or "http://localhost:3000"
-        return url.rstrip("/") + "/api/v1"
-
     # ── Operation ─────────────────────────────────────────────────────────
 
     @Operation("call")
     async def call(self, ctx: NodeContext, params: BlueflowActionParams) -> BlueflowActionOutput:
         # Resolve secrets to get stored api_url if not overridden in params
         secrets = await BlueflowCredential.resolve()
-        base = self._base(params, secrets)
-        op = params.operation
-        body = params.body or {}
+        base = resolve_base(params.api_url, secrets.get("blueflow_api_url"))
 
         try:
             async with ctx.connection(BlueflowCredential.id) as conn:
-                if op == "list_processes":
-                    r = await conn.get(f"{base}/processes")
-                elif op == "get_process":
-                    if not params.process_id:
-                        raise NodeUserError("process_id es requerido para get_process")
-                    r = await conn.get(f"{base}/processes/{params.process_id}")
-                elif op == "list_records":
-                    r = await conn.get(f"{base}/records")
-                elif op == "create_record":
-                    r = await conn.post(f"{base}/records", json=body)
-                elif op == "get_record":
-                    if not params.record_id:
-                        raise NodeUserError("record_id es requerido para get_record")
-                    r = await conn.get(f"{base}/records/{params.record_id}")
-                elif op == "get_record_nodes":
-                    if not params.record_id:
-                        raise NodeUserError("record_id es requerido para get_record_nodes")
-                    r = await conn.get(f"{base}/records/{params.record_id}/nodes")
-                elif op == "complete_node":
-                    if not params.record_id or not params.node_id:
-                        raise NodeUserError("record_id y node_id son requeridos para complete_node")
-                    r = await conn.post(f"{base}/records/{params.record_id}/nodes/{params.node_id}/complete", json=body)
-                elif op == "reject_node":
-                    if not params.record_id or not params.node_id:
-                        raise NodeUserError("record_id y node_id son requeridos para reject_node")
-                    r = await conn.post(f"{base}/records/{params.record_id}/nodes/{params.node_id}/reject", json=body)
-                elif op == "comment_node":
-                    if not params.record_id or not params.node_id:
-                        raise NodeUserError("record_id y node_id son requeridos para comment_node")
-                    r = await conn.post(f"{base}/records/{params.record_id}/nodes/{params.node_id}/comment", json=body)
-                elif op == "list_webhooks":
-                    r = await conn.get(f"{base}/webhooks")
-                elif op == "register_webhook":
-                    r = await conn.post(f"{base}/webhooks", json=body)
-                elif op == "delete_webhook":
-                    if not params.webhook_id:
-                        raise NodeUserError("webhook_id es requerido para delete_webhook")
-                    r = await conn.delete(f"{base}/webhooks/{params.webhook_id}")
-                elif op == "test_webhook":
-                    if not params.webhook_id:
-                        raise NodeUserError("webhook_id es requerido para test_webhook")
-                    r = await conn.post(f"{base}/webhooks/{params.webhook_id}/test")
-                else:
-                    raise NodeUserError(f"Operación desconocida: {op}")
-
+                result = await perform(
+                    conn,
+                    base,
+                    params.operation,
+                    process_id=params.process_id or "",
+                    record_id=params.record_id or "",
+                    node_id=params.node_id or "",
+                    webhook_id=params.webhook_id or "",
+                    body=params.body,
+                )
         except NodeUserError:
             raise
         except Exception as exc:
             raise NodeUserError(f"Error al llamar a Blue Process: {exc}") from exc
 
-        ok = r.status_code < 400
-        data = None
-        try:
-            data = r.json()
-        except Exception:
-            data = r.text or None
-
-        if not ok:
-            msg = (data.get("error") or data.get("message") or str(data)) if isinstance(data, dict) else str(data)
-            raise NodeUserError(f"Blue Process respondió HTTP {r.status_code}: {msg}")
-
-        return BlueflowActionOutput(ok=True, operation=op, status_code=r.status_code, data=data)
+        return BlueflowActionOutput(**result)
 
 
 __all__ = ["BlueflowActionNode", "BlueflowCredential"]

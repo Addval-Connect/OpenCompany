@@ -35,16 +35,17 @@ type is one entry plus one `Literal` member rather than a branch in two files.
 |------|------|---------|----------|---------------------|-------------|
 | `recipient_type` | options | `self` | no | - | One of `self` / `user` / `group` |
 | `chat_id` | string | `""` | yes when `recipient_type != self` | `recipient_type: ['user','group']` | Numeric chat id or `@username` |
-| `message_type` | options | `text` | no | - | `text` / `photo` / `document` / `location` / `contact` |
+| `message_type` | options | `text` | no | - | `text` / `photo` / `document` / `voice` / `audio` / `location` / `contact` |
 | `text` | string | `""` | yes when `message_type=text` | `message_type: ['text']` | Message text |
-| `media_url` | string | `""` | yes when `message_type` in `photo`/`document` | `message_type: ['photo','document']` | Remote URL or `file_id` |
-| `caption` | string | `""` | no | `message_type: ['photo','document']` | Optional caption |
+| `media_url` | string \| dict | `""` | yes when `message_type` in `photo`/`document`/`voice`/`audio` | `message_type: ['photo','document','voice','audio']` | Remote URL, Telegram `file_id`, workspace path, or an upstream `FileRef`/`AudioRef` dict (flattened to its `path` by a before-validator) |
+| `caption` | string | `""` | no | `message_type: ['photo','document','voice','audio']` | Optional caption |
+| `duration` | number (Optional[int], default `None`) | `None` | no | `message_type: ['voice','audio']` | Audio duration in seconds; forwarded to the Bot API only when set — Telegram measures it itself when absent |
 | `latitude` | number (Optional[float], default `None`) | `None` | yes when `message_type=location` | `message_type: ['location']` | Latitude. `None` (not `0`) so deliberate `0.0` (Null Island) is distinguishable from "unset" |
 | `longitude` | number (Optional[float], default `None`) | `None` | yes when `message_type=location` | `message_type: ['location']` | Longitude |
 | `phone_number` | string | `""` | yes when `message_type=contact` | `message_type: ['contact']` | Contact phone |
 | `first_name` | string | `""` | yes when `message_type=contact` | `message_type: ['contact']` | Contact first name |
 | `last_name` | string | `""` | no | `message_type: ['contact']` | Contact last name |
-| `parse_mode` | options | `Auto` | no | `message_type: ['text','photo','document']` | `Auto` / `""` / `HTML` / `Markdown` / `MarkdownV2` |
+| `parse_mode` | options | `Auto` | no | `message_type: ['text','photo','document','voice','audio']` | `Auto` / `""` / `HTML` / `Markdown` / `MarkdownV2` |
 | `silent` | boolean | `false` | no | - | Sends without notification (`disable_notification=True`) |
 | `reply_to_message_id` | number | `0` | no | - | If truthy, coerced to `int` and passed as `reply_to_message_id` |
 
@@ -63,7 +64,7 @@ The operation returns this dict (validated against `TelegramSendOutput`,
 {
   message_id: number;              // first message when the send became several
   chat_id: number;
-  message_type: 'text' | 'photo' | 'document' | 'location' | 'contact';
+  message_type: 'text' | 'photo' | 'document' | 'voice' | 'audio' | 'location' | 'contact';
   date: string;                    // ISO timestamp from Telegram
   sent: true;
 
@@ -129,11 +130,28 @@ flowchart TD
   `BadRequest "can't parse entities"` fallback that retries with `parse_mode=None`
   and the original unescaped text.
 - **Message type dispatch**: `_send.perform_send` looks the type up in a
-  module-level table. An unknown value raises
+  module-level table (`text` / `photo` / `document` / `voice` / `audio` /
+  `location` / `contact`). An unknown value raises
   `NodeUserError("Unsupported message type: <x>")`. Per-type validation
   (`text` present, `media_url` present, both coordinates set, phone plus first
-  name) also raises `NodeUserError`, so the operator log gets one WARN line
+  name; `comment` presence for voice containers) also raises `NodeUserError`, so the operator log gets one WARN line
   with no traceback — these are user-correctable inputs, not server bugs.
+- **Outgoing media resolution**: `media_url` accepts a remote URL, a
+  Telegram `file_id`, a workspace path, or an upstream `FileRef`/`AudioRef`
+  dict (flattened to its `path` by a before-validator on the params).
+  URLs and bare file_ids pass through untouched; any path-looking value
+  resolves through `services.media.resolve_media` into a **contained
+  workspace Path** so PTB uploads the real bytes. Resolution needs the
+  node context — over the direct WebSocket path a local file raises a
+  clear `NodeUserError` instead of a cryptic Bot API Bad Request.
+- **Voice container guard**: `voice` accepts only `.ogg`/`.oga`/`.opus`,
+  `.mp3` or `.m4a` local files (what the Bot API can play as a voice
+  bubble); any other container raises `NodeUserError` telling the operator
+  to re-render the clip as mp3/ogg. `audio` performs no container check.
+- **Voice/audio captions**: both ride the same `_send_captioned_media`
+  spill machinery as photo/document (1024-unit cap, threaded remainder).
+  `duration` is forwarded to the Bot API only when set — Telegram measures
+  the audio itself when the field is absent.
 - **Caption spill**: Telegram caps captions at 1024 units and rejects the whole
   send past that. `_send_captioned_media` truncates at the cap and sends the
   remainder as a reply threaded under the media message, reusing the chunking
@@ -155,7 +173,8 @@ flowchart TD
   `telegram.status` CloudEvents envelope (wire key `telegram_status`) on
   connect / disconnect only - see `server/nodes/telegram/_events.py`.
 - **External API calls**: Telegram Bot API via `python-telegram-bot` (`bot.send_message`,
-  `bot.send_photo`, `bot.send_document`, `bot.send_location`, `bot.send_contact`).
+  `bot.send_photo`, `bot.send_document`, `bot.send_voice`, `bot.send_audio`,
+  `bot.send_location`, `bot.send_contact`).
 - **File I/O**: none.
 - **Subprocess**: none.
 
