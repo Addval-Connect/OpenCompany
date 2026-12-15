@@ -30,6 +30,15 @@ const ApiKeyPanel: React.FC<{ config: ProviderConfig; visible: boolean }> = ({ c
   // own save button — they don't go through validate.
   const field = config.fields?.[0];
   const secondaryFields = (config.fields ?? []).slice(1);
+  // Non-empty secondary values ride along on validate — the backend
+  // Credential decides what each means (blueflow_api_url picks the
+  // server the key is probed against). Same payload shape the
+  // multi-row addEndpoint path already sends.
+  const secondaryExtras = Object.fromEntries(
+    secondaryFields
+      .map((sf) => [sf.key, String(panel.values[sf.key] ?? '').trim()])
+      .filter(([, v]) => v !== '')
+  ) as Record<string, string>;
 
   // Single source of truth: panel.values (server-cached query data,
   // includes backend-served catalogue defaults like local-LLM Base URL).
@@ -112,7 +121,7 @@ const ApiKeyPanel: React.FC<{ config: ProviderConfig; visible: boolean }> = ({ c
             <ApiKeyInput
               value={inputValue}
               onChange={(v) => panel.form.setFieldValue(field.key, v)}
-              onSave={() => panel.actions.validate(config.id, inputValue.trim())}
+              onSave={() => panel.actions.validate(config.id, inputValue.trim(), secondaryExtras)}
               onDelete={
                 validated
                   ? async () => {
