@@ -88,10 +88,15 @@ flowchart TD
 - **Error paths**: timeout (30s) / HTTP / 401 / ≥400 with extracted detail →
   all `NodeUserError` (visible failure, no infinite retries); a non-dict
   `answers` payload → `NodeUserError`.
-- **Malformed answers are silently dropped**: `_flatten_answers` skips answer
-  entries that are not dicts and ignores unknown question types — a response
-  with malformed answers succeeds with incomplete `decisions`. Only a
-  non-dict `answers` payload raises.
+- **Malformed answers**: three distinct behaviors. `_flatten_answers`
+  skips answer entries whose type is unknown (silently dropped) and
+  omits entries that are not dicts; a falsy `answers` (`[]`, `""`, `0`,
+  `None`) becomes `{}` via `data.get("answers") or {}` — no raise; a
+  non-dict `answers` payload (or a non-dict entry) can raise
+  `ValidationError` when the raw `answers` is validated against
+  `JevOutput`. A response with malformed answers therefore succeeds with
+  incomplete `decisions`, but malformed entries are not guaranteed to be
+  silently dropped.
 - **Cost**: the `evaluate` op declares `cost={"service": "jev", "action":
   "system_one", "count": 1}` — declared metadata only; no executor consumes
   `OperationSpec.cost` today.
@@ -131,7 +136,6 @@ flowchart TD
 - **Skills using this as a tool**: [jev-decisions](../../../server/skills/decision/jev-decisions/SKILL.md),
   [jev-decisiones-agentes](../../../server/skills/odoo_impl/jev-decisiones-agentes/SKILL.md),
   [jev-decisiones-coordinador](../../../server/skills/odoo_impl/jev-decisiones-coordinador/SKILL.md)
-  (a migration-focused skill arrives with the Odoo migration flow)
 - **Other nodes that consume this output**: any downstream branching node /
   agents via `input-tools`
 - **Architecture docs**: [docs-internal/node-logic-flows/ai_agents/aiAgent.md](./aiAgent.md)

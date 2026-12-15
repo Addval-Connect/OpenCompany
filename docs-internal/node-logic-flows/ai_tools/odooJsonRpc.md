@@ -5,7 +5,7 @@
 | **Category** | tool / ai |
 | **Backend handler** | [`server/nodes/tool/odoo_jsonrpc/__init__.py`](../../../server/nodes/tool/odoo_jsonrpc/__init__.py) — `OdooJsonRpcNode` (ToolNode); dispatched via `BaseNode.execute()` + the `@Operation("query")` method |
 | **Tests** | [`server/tests/nodes/test_odoo_jsonrpc_tool_args.py`](../../../server/tests/nodes/test_odoo_jsonrpc_tool_args.py) |
-| **Skill (if any)** | [`server/skills/odoo_impl/`](../../../server/skills/odoo_impl/) — the node is the only Odoo read/write path of those flows (the Odoo migration flows arrive with the `postgres-migration` PR) |
+| **Skill (if any)** | [`odoo-rpc-transporte/SKILL.md`](../../../server/skills/odoo_impl/odoo-rpc-transporte/SKILL.md), [`taxonomia-errores-odoo/SKILL.md`](../../../server/skills/odoo_impl/taxonomia-errores-odoo/SKILL.md), [`introspeccion-odoo-solo-lectura/SKILL.md`](../../../server/skills/odoo_impl/introspeccion-odoo-solo-lectura/SKILL.md) — all declare `allowed-tools: odoo_jsonrpc`; the node is the only Odoo read/write path of those flows |
 | **Dual-purpose tool** | yes — tool name `odoo_jsonrpc` (output handle only, no input handle; `tool_schema_locked = True`) |
 
 ## Purpose
@@ -66,7 +66,7 @@ flowchart TD
   A[Model picks model+method+args] --> B{Connection override?}
   B -- complete (host+db+user+key) --> C[Use override]
   B -- absent --> D[Use node persisted config]
-  B -- partial --> X[NodeUserError: atomic override]
+  B -- partial --> X[ValidationError: atomic override]
   C --> E[https://host/jsonrpc — login uid]
   D --> E
   E --> F[service=object: method with built args]
@@ -78,9 +78,11 @@ flowchart TD
 ## Decision Logic
 
 - **Atomic override**: all 4 connection fields (`host`,`db`,`username`,
-  `api_key`) come together or not at all — a partial override is
-  `NodeUserError` before connecting. A hallucinated host can never pair with
-  another instance's persisted credentials.
+  `api_key`) come together or not at all — a partial override fails the
+  `@model_validator` of `OdooJsonRpcToolInput` with `ValueError`, which
+  the boundary returns as `{"error": ..., "error_type":
+  "ValidationError"}` (not `NodeUserError`). A hallucinated host can
+  never pair with another instance's persisted credentials.
 - **`timeout`**: always from the panel (operational knob, not instance
   identity).
 - **`load` vs `create`**: for rows with external id, `load` is idempotent
@@ -90,8 +92,9 @@ flowchart TD
   relational columns `<field>/id`) and `values` are rows of strings
   (everything string, including numbers and `'1'`/`'0'`).
 - **`method='call'`**: arbitrary Odoo method via `method_name` +
-  `args`/`kwargs` positional; the ORM helpers (`search_read`, etc.) ignore
-  `args`. `call` can run mutators too — it is part of the write surface.
+  `args`/`kwargs` positional; the ORM helpers ignore `args` except
+  `fields_get`, which re-sends them positionally. `call` can run mutators
+  too — it is part of the write surface.
 - **Error paths**: transport/HTTP non-200/non-JSON response/JSON-RPC error →
   all `NodeUserError` with the host or the Odoo message in the text (visible
   operator failure, no retries). `OdooJsonRpcOutput(ok=False, ...)` is never
@@ -133,10 +136,9 @@ flowchart TD
 
 ## Related
 
-- **Skills using this as a tool**: [`server/skills/odoo_impl/`](../../../server/skills/odoo_impl/)
-  (operator core); the Odoo migration flows (query channel for
-  Analyst/Transformer/Auditor, LOAD-only writes) arrive with the
-  `postgres-migration` PR
+- **Skills using this as a tool**: [`odoo-rpc-transporte/SKILL.md`](../../../server/skills/odoo_impl/odoo-rpc-transporte/SKILL.md)
+  (operator core), [`taxonomia-errores-odoo/SKILL.md`](../../../server/skills/odoo_impl/taxonomia-errores-odoo/SKILL.md),
+  [`introspeccion-odoo-solo-lectura/SKILL.md`](../../../server/skills/odoo_impl/introspeccion-odoo-solo-lectura/SKILL.md)
 - **Other nodes that consume this output**: any agent with `output-tool` →
   `input-tools`
-- **Architecture docs**: [docs-internal/node-logic-flows/README.md](../README.md)
+- **Corpus index**: [docs-internal/node-logic-flows/README.md](../README.md)

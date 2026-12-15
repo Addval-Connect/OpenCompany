@@ -5,7 +5,7 @@
 | **Category** | telegram_social |
 | **Backend handler** | [`server/nodes/telegram/telegram_tool.py`](../../../server/nodes/telegram/telegram_tool.py) — `TelegramToolNode`; dispatched via `BaseNode.execute()` + the `@Operation("dispatch")` method |
 | **Tests** | [`server/tests/nodes/test_telegram_social.py`](../../../server/tests/nodes/test_telegram_social.py), [`server/tests/nodes/test_telegram_service.py`](../../../server/tests/nodes/test_telegram_service.py) |
-| **Skill (if any)** | none dedicated (the `tool_description` carries the short contract) |
+| **Skill (if any)** | [`telegram-tool-skill/SKILL.md`](../../../server/skills/social_agent/telegram-tool-skill/SKILL.md) (`allowed-tools: telegram_tool`) |
 | **Dual-purpose tool** | yes — tool name `telegram_tool` |
 
 ## Purpose
@@ -88,8 +88,8 @@ flowchart TD
 - **`_resolve_chat`** (send_typing / send_message / get_chat): explicit
   `chat_id` wins; without one it uses the bot owner's chat (`owner_chat_id`
   captured on the first interaction); no owner detected → actionable
-  `NodeUserError` («send the bot a message first, or pass chat_id
-  explicitly»).
+  `NodeUserError` ("send the bot a message first, or pass chat_id
+  explicitly").
 - **`send_message`**: empty `text` → `NodeUserError`; `parse_mode=Auto`
   converts markdown → Telegram HTML and chunks at 4096 with parse fallback
   through the shared service path.

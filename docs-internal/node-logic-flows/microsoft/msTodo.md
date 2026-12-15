@@ -87,7 +87,7 @@ flowchart TD
 - **Per-operation validation**: `create_list` requires `list_name`; task
   operations require `list_id` (+ `task_id` for update/complete/delete), and
   `delete_list` also requires `list_id` (only `list_lists`/`create_list` are
-  exempt) — actionable messages («call list_lists first»).
+  exempt) — actionable messages ("call list_lists first").
 - **`update_task`**: patches only the present `update_*` fields; none →
   `NodeUserError("No update fields provided")`.
 - **`create_task`**: `importance` only sent if ≠ `normal`; `body` always

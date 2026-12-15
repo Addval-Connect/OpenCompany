@@ -62,6 +62,7 @@ match its doc here, and each doc must still describe what the code does.
 
 - [Agent Builder (`agentBuilder`)](./ai_tools/agentBuilder.md)
 - [Blueflow — Acción API (`blueflowAction`)](./ai_tools/blueflowAction.md)
+- [Blueflow — Tool de Agente (`blueflowTool`)](./ai_tools/blueflowTool.md)
 - [Calculator Tool (`calculatorTool`)](./ai_tools/calculatorTool.md)
 - [Canvas (`canvas`)](./ai_tools/canvas.md)
 - [Current Time Tool (`currentTimeTool`)](./ai_tools/currentTimeTool.md)

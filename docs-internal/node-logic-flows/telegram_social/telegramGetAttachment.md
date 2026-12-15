@@ -5,7 +5,7 @@
 | **Category** | telegram_social |
 | **Backend handler** | [`server/nodes/telegram/telegram_get_attachment.py`](../../../server/nodes/telegram/telegram_get_attachment.py) — `TelegramGetAttachmentNode`; dispatched via `BaseNode.execute()` + the `@Operation("get_attachment")` method |
 | **Tests** | [`server/tests/nodes/test_telegram_social.py`](../../../server/tests/nodes/test_telegram_social.py) |
-| **Skill (if any)** | none dedicated (Outlook pattern: `msMailReceive` delivers metadata → `msMail.download_attachments` fetches bytes) |
+| **Skill (if any)** | [`telegram-get-attachment-skill/SKILL.md`](../../../server/skills/social_agent/telegram-get-attachment-skill/SKILL.md) (`allowed-tools: telegram_get_attachment`). Note: the skill's token predates the resolver fix — the tool name actually resolved is `tool_telegram_get_attachment`; fixing the skill is a follow-up. (Outlook pattern: `msMailReceive` delivers metadata → `msMail.download_attachments` fetches bytes) |
 | **Dual-purpose tool** | yes — tool name `tool_telegram_get_attachment` (no `tool_name` is declared; the resolver falls back to `tool_<label>` since `__init_subclass__` only auto-derives names for `component_kind == "agent"`) |
 
 ## Purpose

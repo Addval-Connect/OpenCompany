@@ -3,10 +3,10 @@
 | Field | Value |
 |------|-------|
 | **Category** | ai_tools (group `tool`/`ai`) |
-| **Backend handler** | [`server/nodes/blueflow/blueflow_action/__init__.py`](../../../server/nodes/blueflow/blueflow_action/__init__.py) — `BlueflowActionNode`; dispatched via `BaseNode.execute()` + the `@Operation("call")` method |
-| **Tests** | no dedicated tests today (covered by the plugin contract tests: [`server/tests/test_plugin_contract.py`](../../../server/tests/test_plugin_contract.py)) |
-| **Skill (if any)** | none |
-| **Dual-purpose tool** | n/a (classic action node; no `usable_as_tool`) |
+| **Backend handler** | [`server/nodes/blueflow/blueflow_action/__init__.py`](../../../server/nodes/blueflow/blueflow_action/__init__.py) — `BlueflowActionNode`; dispatched via `BaseNode.execute()` + the `@Operation("call")` method, which routes through the shared call matrix [`server/nodes/blueflow/_api.py`](../../../server/nodes/blueflow/_api.py) (`perform`, `resolve_base`) — the same matrix [`blueflowTool`](./blueflowTool.md) uses, so the two surfaces cannot drift |
+| **Tests** | [`server/tests/nodes/test_blueflow.py`](../../../server/tests/nodes/test_blueflow.py) — `TestBlueflowAction` (6 tests: shared-matrix dispatch, URL precedence, nested paths, missing ids, HTTP errors) |
+| **Skill (if any)** | none dedicated — agent-facing access to the same API goes through [`blueflowTool`](./blueflowTool.md) ([`blueflow-tool-skill`](../../../server/skills/blueflow/blueflow-tool-skill/SKILL.md)) |
+| **Dual-purpose tool** | no (classic action node; no `usable_as_tool`) |
 
 ## Purpose
 
@@ -27,11 +27,11 @@ stage, and manage webhooks. It is the actuator pair of `blueflowReceive`
 |------|------|---------|----------|---------------------|-------------|
 | `api_url` | string | `http://localhost:3000` | no | - | Blue Process base URL (without `/api/v1`); falls back to the one stored in Credentials |
 | `operation` | Literal (13 ops) | `list_records` | yes | - | `list_processes` / `get_process` / `list_records` / `create_record` / `get_record` / `get_record_nodes` / `complete_node` / `reject_node` / `comment_node` / `list_webhooks` / `register_webhook` / `delete_webhook` / `test_webhook` |
-| `process_id` | string\|null | `null` | `get_process` | - | Target process |
-| `record_id` | string\|null | `null` | `get_record`, `get_record_nodes`, node ops | - | Target record |
-| `node_id` | string\|null | `null` | complete/reject/comment_node | - | Record stage |
-| `webhook_id` | string\|null | `null` | delete/test_webhook | - | Target webhook |
-| `body` | object (JSON) | `null` | POSTs | - | JSON payload sent as-is. Examples: `create_record` → `{"processId": "…", "fields": {}}` (the process travels INSIDE `body`; no params field is required for this op); `complete_node` → `{"comment": "Aprobado"}`; `register_webhook` → `{"url": "https://…", "events": ["record.created"]}` |
+| `process_id` | string\|null | `null` | yes when `operation=get_process` | - | Target process |
+| `record_id` | string\|null | `null` | yes when `operation` in `get_record`/`get_record_nodes`/node ops | - | Target record |
+| `node_id` | string\|null | `null` | yes when `operation` in `complete_node`/`reject_node`/`comment_node` | - | Record stage |
+| `webhook_id` | string\|null | `null` | yes when `operation` in `delete_webhook`/`test_webhook` | - | Target webhook |
+| `body` | object (JSON) | `null` | POSTs | - | JSON payload sent as-is, built to each endpoint's v1 contract. Examples: `create_record` → `{"processId": "…", "name": "…", "startDate": "YYYY-MM-DD"}` (v1 contract; extra keys are ignored); `complete_node` → `{"comment": "Approved"}`; `register_webhook` → `{"url": "https://…", "events": ["record.created"]}` |
 
 ## Outputs (handles)
 
@@ -47,7 +47,7 @@ stage, and manage webhooks. It is the actuator pair of `blueflowReceive`
   operation: string;
   status_code: number;
   data?: unknown;     // JSON response body, or raw text if it does not parse
-  error?: string;     // present only on failure
+  error?: string;     // declared but never populated: failures raise NodeUserError
 }
 ```
 
@@ -109,8 +109,11 @@ flowchart TD
 
 ## Edge cases & known limits
 
-- `body` travels as-is — the model must respect each endpoint's contract (the
-  examples live in the parameter description).
+- `body` travels as-is — the model must respect each endpoint's v1
+  contract (the examples live in the parameter description).
+- The output model declares `error`, but it is never set: any failure
+  raises `NodeUserError` instead (`>=400`, missing id, transport
+  exception), mirroring [`blueflowTool`](./blueflowTool.md).
 - If the API does not return JSON, `data` is the raw response text.
 - **Wiring the pair**: `register_webhook` takes `{"url": "https://…",
   "events": [...]}` in `body`; point `url` at the backend's
@@ -120,7 +123,8 @@ flowchart TD
 
 ## Related
 
-- **Skills using this as a tool**: agents orchestrating Blue Process
+- **Skills using this as a tool**: none dedicated — agent-facing access
+  goes through [`blueflowTool`](./blueflowTool.md)
 - **Other nodes that consume this output**: [`blueflowReceive`](../workflow_triggers/blueflowReceive.md)
   (the receiving side of the webhooks registered here)
 - **Architecture docs**: [docs-internal/node-logic-flows/workflow_triggers/blueflowReceive.md](../workflow_triggers/blueflowReceive.md)

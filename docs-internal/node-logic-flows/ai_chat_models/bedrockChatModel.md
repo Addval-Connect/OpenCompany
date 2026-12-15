@@ -6,7 +6,7 @@
 | **Backend handler** | [`server/nodes/model/bedrock_chat_model/__init__.py`](../../../server/nodes/model/bedrock_chat_model/__init__.py) (dispatch via `BaseNode.execute()` -> `@Operation("chat")` in [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)) |
 | **AI service** | [`server/services/ai.py::AIService.execute_chat`](../../../server/services/ai.py) |
 | **Tests** | [`server/tests/test_chat_model_dual_purpose.py`](../../../server/tests/test_chat_model_dual_purpose.py) (tool wiring), [`server/tests/llm/test_bedrock_provider.py`](../../../server/tests/llm/test_bedrock_provider.py) (provider) |
-| **Skill (if any)** | n/a |
+| **Skill (if any)** | [`server/skills/assistant/advisor/SKILL.md`](../../../server/skills/assistant/advisor/SKILL.md) (declares `allowed-tools: … bedrock_chat_model …`; teaches the advisor pattern) |
 | **Dual-purpose tool** | yes — tool name `bedrock_chat_model` (advisor: a stronger model that guides the agent's reasoning) |
 
 ## Purpose
@@ -120,7 +120,8 @@ flowchart TD
 
 ## Related
 
-- **Skills using this as a tool**: n/a (wired as an agent tool)
+- **Skills using this as a tool**: [`advisor`](../../../server/skills/assistant/advisor/SKILL.md)
+  (advisor: a stronger model guiding the agent's reasoning)
 - **Other nodes that consume this output**: agents (`input-tools`), downstream
   nodes
 - **Architecture docs**: [cerebrasChatModel.md](./cerebrasChatModel.md) (same
