@@ -62,9 +62,22 @@ describe('useApiKeys.validateApiKey', () => {
       validation = await result.current.validateApiKey('openai', 'sk-foo');
     });
 
-    expect(wsMock.validateApiKey).toHaveBeenCalledWith('openai', 'sk-foo');
+    expect(wsMock.validateApiKey).toHaveBeenCalledWith('openai', 'sk-foo', undefined);
     expect(validation.isValid).toBe(true);
     expect(validation.models).toEqual(['gpt-4']);
+  });
+
+  it('forwards secondary-field extras on the validate call', async () => {
+    const { result } = renderHook(() => useApiKeys());
+    await act(async () => {
+      await result.current.validateApiKey('blueflow', 'bp-key', {
+        blueflow_api_url: 'https://watcher.example.com',
+      });
+    });
+
+    expect(wsMock.validateApiKey).toHaveBeenCalledWith('blueflow', 'bp-key', {
+      blueflow_api_url: 'https://watcher.example.com',
+    });
   });
 
   it('toggles isValidating state during the call', async () => {

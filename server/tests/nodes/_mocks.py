@@ -163,6 +163,7 @@ def patched_broadcaster() -> Iterator[MagicMock]:
         "send_custom_event",
         "broadcast_message",
         "_broadcast",
+        "update_api_key_status",
     ):
         setattr(broadcaster, method, AsyncMock(return_value=None))
 
