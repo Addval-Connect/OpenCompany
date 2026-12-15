@@ -7,6 +7,8 @@
 | **Tests** | [`server/tests/nodes/test_blueflow.py`](../../../server/tests/nodes/test_blueflow.py) — `TestBlueflowTool` (11 tests: wire contract of `create_record`, guards, credential fallback, retargeting lock, matrix parity) + the plugin contract tests ([`server/tests/test_plugin_contract.py`](../../../server/tests/test_plugin_contract.py)) |
 | **Skill (if any)** | [`server/skills/blueflow/blueflow-tool-skill/SKILL.md`](../../../server/skills/blueflow/blueflow-tool-skill/SKILL.md) — domain model, 13-operation table and worked examples; `allowed-tools: blueflow_tool` |
 | **Dual-purpose tool** | yes — `usable_as_tool = True`, exposed to the LLM as `blueflow_tool` (`tool_name` class attr) |
+| **Task queue** | `TaskQueue.REST_API` |
+| **Annotations** | `destructive: false`, `readonly: false`, `open_world: true` |
 
 ## Purpose
 
@@ -55,6 +57,7 @@ human builds that panel.
 | Handle | Shape | Description |
 |--------|-------|-------------|
 | `output-main` | object | One shape for all 13 operations, wrapped in the standard executor envelope |
+| `output-tool` | tool | Added by the backend for `usable_as_tool` nodes: registers the node in an agent's `input-tools` as `blueflow_tool` |
 
 ### Output payload (TypeScript shape)
 
@@ -67,25 +70,27 @@ human builds that panel.
 }
 ```
 
-There is no structured error shape inside the payload: unknown operations,
-missing ids, HTTP >= 400 and transport failures all raise `NodeUserError`
+There is no structured error shape inside the payload: missing ids, HTTP
+>= 400, credential and transport failures all raise `NodeUserError`.
+An unknown operation never reaches the node: the `operation` Literal in
+`BlueflowToolParams` rejects it at Pydantic validation (`ValidationError`)
+— the matrix's own unknown-op guard is defensive parity only.
 (surfaced by the framework's standard error envelope).
 
 ## Logic Flow
 
 ```mermaid
 flowchart TD
-  A[Receive tool args] --> B[Pydantic validation of flat params]
-  B --> C[Resolve BlueflowCredential secrets]
+  A[Receive tool args] --> B[Pydantic validation: operation Literal + flat params]
+  B -- ValidationError --> X[ValidationError: unknown operation or bad type]
+  B -- ok --> C[Resolve BlueflowCredential secrets]
   C -- PermissionError --> Z0[NodeUserError: credential missing]
   C --> D[base = stored blueflow_api_url or default, + /api/v1]
-  D --> E{operation in matrix?}
-  E -- no --> Z1[NodeUserError: Operacion desconocida]
-  E -- yes --> F{required ids present?}
-  F -- no --> Z2[NodeUserError: id es requerido]
-  F -- yes --> G[_build_body guards for POSTs]
+  D --> G[_build_body guards for POSTs]
   G -- guard fails --> Z3[NodeUserError: process_id / comment / webhook_url requerido]
-  G -- ok --> H[GET / POST / DELETE with Bearer]
+  G -- ok --> E[Shared matrix perform]
+  E -- missing id --> Z2[NodeUserError: id es requerido]
+  E --> H[GET / POST / DELETE with Bearer]
   H -- HTTP >= 400 --> Z4[NodeUserError: code + provider message]
   H -- exception --> Z5[NodeUserError: Error al llamar a Blue Process]
   H -- ok --> R[Return ok true, operation, status_code, data]
