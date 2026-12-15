@@ -97,7 +97,7 @@ export interface GlobalModelState {
 
 export interface UseApiKeysResult {
   // Validate and store API key
-  validateApiKey: (provider: string, apiKey: string) => Promise<ApiKeyValidationResult>;
+  validateApiKey: (provider: string, apiKey: string, extra?: Record<string, string>) => Promise<ApiKeyValidationResult>;
 
   // Save API key without validation
   saveApiKey: (provider: string, apiKey: string) => Promise<ApiKeyValidationResult>;
@@ -167,13 +167,14 @@ export const useApiKeys = (): UseApiKeysResult => {
    */
   const validateApiKey = useCallback(async (
     provider: string,
-    apiKey: string
+    apiKey: string,
+    extra?: Record<string, string>
   ): Promise<ApiKeyValidationResult> => {
     setIsValidating(true);
     setValidationError(null);
 
     try {
-      const result = await wsValidateApiKey(provider, apiKey);
+      const result = await wsValidateApiKey(provider, apiKey, extra);
 
       if (!result.valid) {
         setValidationError(result.message || 'Validation failed');

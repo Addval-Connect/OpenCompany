@@ -181,8 +181,8 @@ export function useCredentialPanel(config: ProviderConfig, visible: boolean) {
 
   // Pre-built actions that panels call directly.
   const actions = {
-    validate: (id: string, key: string) => execute('validate', async () => {
-      const r = await validateApiKey(id, key);
+    validate: (id: string, key: string, extra?: Record<string, string>) => execute('validate', async () => {
+      const r = await validateApiKey(id, key, extra);
       if (r?.isValid) {
         setStored(true);
         await invalidateValues();

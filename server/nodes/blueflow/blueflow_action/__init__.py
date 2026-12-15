@@ -49,17 +49,33 @@ class BlueflowCredential(ApiKeyCredential):
 
     @classmethod
     async def validate(cls, data: dict) -> dict:
-        """Sobreescribe para pasar blueflow_api_url al probe y guardarla."""
+        """Sobreescribe para pasar blueflow_api_url al probe y guardarla.
+
+        La URL se resuelve en cadena: el valor que llegó en el request
+        (el panel la manda si el campo se llenó), luego la URL ya
+        almacenada bajo ``blueflow_api_url`` (el campo secundario se
+        guarda por separado, SIN validar la key — el orden natural
+        rellena-URL-primero debe funcionar), y por último el default
+        ``localhost:3000``. Sin la cadena, validar la key con la URL
+        todavía sin guardar sondeaba localhost y el guardado fallaba en
+        todo despliegue donde Blueflow no vive en el mismo host.
+        """
         from core.container import container
         from services.status_broadcaster import get_status_broadcaster
         import time as _time
 
         api_key = (data.get("api_key") or "").strip()
-        api_url = (data.get("blueflow_api_url") or "http://localhost:3000").rstrip("/")
         session_id = data.get("session_id", "default")
 
         if not api_key:
             return {"success": False, "valid": False, "error": "blueflow api_key required"}
+
+        auth_service = container.auth_service()
+        api_url = (
+            (data.get("blueflow_api_url") or "").strip()
+            or await auth_service.get_api_key("blueflow_api_url")
+            or "http://localhost:3000"
+        ).rstrip("/")
 
         try:
             result = await cls._probe(api_key, api_url=api_url)
@@ -67,7 +83,6 @@ class BlueflowCredential(ApiKeyCredential):
             from services.plugin.credential import classify_credential_error
             result = classify_credential_error(exc, display_name=cls.display_name)
 
-        auth_service = container.auth_service()
         if result.valid:
             await auth_service.store_api_key(
                 provider=cls.id, api_key=api_key,
