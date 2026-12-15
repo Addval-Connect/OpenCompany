@@ -111,7 +111,7 @@ flowchart TD
 - **External API calls**: provider LLM SDKs, plus whatever tools the LLM
   decides to call.
 - **File I/O / subprocess**: only via tool nodes (filesystem, shell, process
-  manager, browser, code executors).
+  manager, browser).
 
 ## External Dependencies
 

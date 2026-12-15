@@ -143,7 +143,7 @@ flowchart TD
 - **File I/O**: none in `execute_op`. Filesystem tool nodes may read/write the
   per-workflow workspace (`context.workspace_dir`).
 - **Subprocess**: none directly. Tool executors (shell, process manager,
-  browser, code executors) spawn subprocesses.
+  browser) spawn subprocesses.
 
 ## External Dependencies
 

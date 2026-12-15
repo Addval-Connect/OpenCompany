@@ -212,44 +212,6 @@
       "dragging": false
     },
     {
-      "id": "pythonExecutor-1769889650412",
-      "type": "pythonExecutor",
-      "position": {
-        "x": 2220,
-        "y": 880
-      },
-      "data": {
-        "label": "Python Executor"
-      },
-      "width": 89,
-      "height": 82,
-      "selected": false,
-      "positionAbsolute": {
-        "x": 2220,
-        "y": 880
-      },
-      "dragging": false
-    },
-    {
-      "id": "javascriptExecutor-1769889652348",
-      "type": "javascriptExecutor",
-      "position": {
-        "x": 2360,
-        "y": 880
-      },
-      "data": {
-        "label": "JavaScript Executor"
-      },
-      "width": 105,
-      "height": 82,
-      "selected": false,
-      "positionAbsolute": {
-        "x": 2360,
-        "y": 880
-      },
-      "dragging": true
-    },
-    {
       "id": "whatsappReceive-1769893112838",
       "type": "whatsappReceive",
       "position": {
@@ -1043,34 +1005,6 @@
       "target": "web_agent-1770070863433",
       "targetHandle": "input-tools",
       "id": "reactflow__edge-duckduckgoSearch-1769755286327output-tool-web_agent-1770070863433input-tools",
-      "selected": false
-    },
-    {
-      "type": "smoothstep",
-      "animated": true,
-      "style": {
-        "stroke": "#8be9fd",
-        "strokeWidth": 3
-      },
-      "source": "pythonExecutor-1769889650412",
-      "sourceHandle": "output-tool",
-      "target": "coding_agent-1770070861999",
-      "targetHandle": "input-tools",
-      "id": "reactflow__edge-pythonExecutor-1769889650412output-tool-coding_agent-1770070861999input-tools",
-      "selected": false
-    },
-    {
-      "type": "smoothstep",
-      "animated": true,
-      "style": {
-        "stroke": "#8be9fd",
-        "strokeWidth": 3
-      },
-      "source": "javascriptExecutor-1769889652348",
-      "sourceHandle": "output-tool",
-      "target": "coding_agent-1770070861999",
-      "targetHandle": "input-tools",
-      "id": "reactflow__edge-javascriptExecutor-1769889652348output-tool-coding_agent-1770070861999input-tools",
       "selected": false
     },
     {
