@@ -25,7 +25,6 @@ Layout::
     ├── android/         # Android service nodes
     ├── whatsapp/        # WhatsApp integration
     ├── social/          # Unified social messaging (socialSend, socialReceive)
-    ├── code/            # Code executors (python, javascript, typescript)
     ├── utility/         # HTTP, webhooks, console, proxy, process manager
     ├── browser/         # Browser automation
     ├── scraper/         # Web scraping (crawlee, apify, httpScraper)

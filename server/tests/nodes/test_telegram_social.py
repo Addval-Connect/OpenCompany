@@ -18,14 +18,16 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
+import respx
 
 # Force import so unittest.mock.patch("nodes.telegram._service.X") can
 # resolve the attribute path. The TelegramService now lives inside the
 # plugin folder; nothing telegram-specific remains under ``services/``.
 import nodes.telegram._service  # noqa: F401
 
-from tests.nodes._mocks import patched_broadcaster, patched_container
+from tests.nodes._mocks import patched_broadcaster, patched_container, patched_pricing
 
 
 pytestmark = pytest.mark.node_contract
@@ -52,6 +54,8 @@ def _make_telegram_service(*, connected: bool = True, owner_chat_id=None):
     )
     svc.send_photo = AsyncMock(return_value={"message_id": 43, "chat_id": 111, "date": "2026-04-15T00:00:00"})
     svc.send_document = AsyncMock(return_value={"message_id": 44, "chat_id": 111, "date": "2026-04-15T00:00:00"})
+    svc.send_voice = AsyncMock(return_value={"message_id": 47, "chat_id": 111, "date": "2026-04-15T00:00:00"})
+    svc.send_audio = AsyncMock(return_value={"message_id": 48, "chat_id": 111, "date": "2026-04-15T00:00:00"})
     svc.send_location = AsyncMock(return_value={"message_id": 45, "chat_id": 111, "date": "2026-04-15T00:00:00"})
     svc.send_contact = AsyncMock(return_value={"message_id": 46, "chat_id": 111, "date": "2026-04-15T00:00:00"})
     return svc
@@ -189,6 +193,159 @@ class TestTelegramSend:
         assert kwargs["parse_mode"] == "HTML"
         assert kwargs["disable_notification"] is True
 
+    # -- voice / audio (the TTS reply path) ----------------------------------
+
+    async def test_voice_happy_path_passes_caption_duration_and_parse_mode(self, harness):
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {
+                    "recipient_type": "user",
+                    "chat_id": "123",
+                    "message_type": "voice",
+                    "media_url": "https://example.com/reply.mp3",
+                    "caption": "here you go",
+                    "duration": 7,
+                    "parse_mode": "HTML",
+                },
+            )
+
+        harness.assert_envelope(result, success=True)
+        assert result["result"]["message_id"] == 47
+        svc.send_voice.assert_awaited_once()
+        kwargs = svc.send_voice.await_args.kwargs
+        assert kwargs["voice"] == "https://example.com/reply.mp3"
+        assert kwargs["caption"] == "here you go"
+        assert kwargs["parse_mode"] == "HTML"
+        assert kwargs["duration"] == 7
+
+    async def test_voice_from_workspace_file_resolves_into_an_upload(self, harness, tmp_path):
+        from pathlib import Path
+
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+        clip = tmp_path / "tts" / "reply.mp3"
+        clip.parent.mkdir(parents=True)
+        clip.write_bytes(b"ID3 fake mp3")
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {
+                    "recipient_type": "self",
+                    "message_type": "voice",
+                    "media_url": "tts/reply.mp3",
+                },
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=True)
+        svc.send_voice.assert_awaited_once()
+        voice = svc.send_voice.await_args.kwargs["voice"]
+        assert isinstance(voice, Path)
+        assert voice.is_absolute() and voice.is_relative_to(tmp_path)
+        assert voice.name == "reply.mp3"
+        # No duration given -> forwarded as None, the Bot API measures it.
+        assert svc.send_voice.await_args.kwargs["duration"] is None
+
+    async def test_voice_accepts_an_audio_ref_from_upstream_tts(self, harness, tmp_path):
+        from pathlib import Path
+
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+        clip = tmp_path / "audio.mp3"
+        clip.write_bytes(b"ID3")
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {
+                    "recipient_type": "self",
+                    "message_type": "voice",
+                    # textToSpeech's output shape: a FileRef/AudioRef dict.
+                    "media_url": {"kind": "audio", "path": "audio.mp3", "format": "mp3"},
+                },
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=True)
+        voice = svc.send_voice.await_args.kwargs["voice"]
+        assert isinstance(voice, Path)
+        assert voice.name == "audio.mp3"
+
+    async def test_voice_rejects_a_container_telegram_cannot_play(self, harness, tmp_path):
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+        (tmp_path / "reply.wav").write_bytes(b"RIFF")
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {"recipient_type": "self", "message_type": "voice", "media_url": "reply.wav"},
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=False)
+        assert ".ogg" in result["error"]
+        svc.send_voice.assert_not_awaited()
+
+    async def test_voice_refuses_files_outside_the_workspace(self, harness, tmp_path):
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+        outside = tmp_path.parent / "secret.mp3"
+        outside.write_bytes(b"ID3")
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {"recipient_type": "self", "message_type": "voice", "media_url": str(outside)},
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=False)
+        assert "workspace" in result["error"].lower()
+        svc.send_voice.assert_not_awaited()
+
+    async def test_audio_happy_path(self, harness):
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {
+                    "recipient_type": "self",
+                    "message_type": "audio",
+                    "media_url": "https://example.com/song.mp3",
+                    "duration": 120,
+                },
+            )
+
+        harness.assert_envelope(result, success=True)
+        assert result["result"]["message_id"] == 48
+        assert svc.send_audio.await_args.kwargs["audio"] == "https://example.com/song.mp3"
+        assert svc.send_audio.await_args.kwargs["duration"] == 120
+
+    async def test_document_from_workspace_file_resolves_into_an_upload(self, harness, tmp_path):
+        from pathlib import Path
+
+        svc = _make_telegram_service(connected=True, owner_chat_id=1)
+        (tmp_path / "report.pdf").write_bytes(b"%PDF-1.4 fake")
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with _patch_telegram_service(svc):
+            result = await harness.execute(
+                "telegramSend",
+                {"recipient_type": "self", "message_type": "document", "media_url": "report.pdf"},
+                context=ctx,
+            )
+
+        harness.assert_envelope(result, success=True)
+        document = svc.send_document.await_args.kwargs["document"]
+        assert isinstance(document, Path)
+        assert document.is_relative_to(tmp_path)
+
     async def test_location_requires_coordinates(self, harness):
         svc = _make_telegram_service(connected=True, owner_chat_id=1)
 
@@ -279,6 +436,209 @@ class TestTelegramSend:
         payload = result["result"]
         assert payload["caption_truncated"] is True
         assert payload["follow_up_message_ids"] == [44]
+
+
+# ============================================================================
+# Voice-reply chain: OpenRouter TTS -> telegramSend(voice) on one workspace
+# ============================================================================
+
+
+class TestVoiceReplyChain:
+    """The full voice-reply loop, both plugins, one workspace.
+
+    textToSpeech (OpenRouter, Qwen-Audio TTS) writes the clip into the
+    workspace and returns a FileRef; telegramSend resolves that ref into a
+    contained upload and the reply goes out as a playable voice bubble.
+    """
+
+    @respx.mock
+    async def test_tts_output_flows_into_a_voice_bubble(self, harness, tmp_path):
+        from pathlib import Path
+
+        import json as _json
+
+        route = respx.post("https://openrouter.ai/api/v1/audio/speech").mock(
+            return_value=httpx.Response(200, content=b"ID3-fake-mp3-bytes")
+        )
+        svc = _make_telegram_service(connected=True, owner_chat_id=9999)
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+
+        with (
+            _patch_telegram_service(svc),
+            patched_container(auth_api_keys={"openrouter": "or-test"}),
+            patched_pricing(),
+        ):
+            tts = await harness.execute(
+                "textToSpeech",
+                {"provider": "openrouter", "text": "Hola, ¿cómo estás?"},
+                context=ctx,
+            )
+            harness.assert_envelope(tts, success=True)
+            media = tts["result"]["audio"]
+
+            send = await harness.execute(
+                "telegramSend",
+                {"recipient_type": "self", "message_type": "voice", "media_url": media},
+                context=ctx,
+            )
+
+        harness.assert_envelope(send, success=True)
+        # The synthesis request went to OpenRouter's speech route with the
+        # qwen default model, the default voice and the shared key.
+        request = route.calls.last.request
+        body = _json.loads(request.content)
+        assert body["model"] == "qwen/qwen-audio-3.1-tts-flash"
+        assert body["voice"] == "Emily_v3.1"
+        assert body["response_format"] == "mp3"
+        assert request.headers["authorization"] == "Bearer or-test"
+        # The voice bubble carried the actual synthesized bytes, not a URL.
+        voice = svc.send_voice.await_args.kwargs["voice"]
+        assert isinstance(voice, Path)
+        assert voice.is_relative_to(tmp_path)
+        assert voice.read_bytes() == b"ID3-fake-mp3-bytes"
+        assert svc.send_voice.await_args.kwargs["chat_id"] == 9999
+
+
+# ============================================================================
+# Voice-note loop: receive the .ogg, understand it, reply with a voice bubble
+# ============================================================================
+
+
+class TestVoiceNoteLoop:
+    """The complete voice-note round trip, both plugins, one workspace.
+
+    telegramReceive (a voice update) -> telegramGetAttachment downloads the
+    .ogg into the workspace -> OpenRouter whisper transcribes it -> OpenRouter
+    Qwen-Audio TTS synthesizes the reply -> telegramSend pushes it out as a
+    playable voice bubble carrying the synthesized bytes.
+    """
+
+    VOICE_BYTES = b"OggS-fake-voice-note-bytes"
+    REPLY_BYTES = b"ID3-fake-qwen-reply"
+
+    @staticmethod
+    def _bot_with_voice_file():
+        """Service whose bot resolves and downloads a real Telegram file."""
+        svc = _make_telegram_service(connected=True, owner_chat_id=42)
+        bot = MagicMock(name="Bot")
+        tg_file = MagicMock(name="TelegramFile")
+        tg_file.file_path = "voice/uv.ogg"
+        tg_file.download_as_bytearray = AsyncMock(
+            return_value=bytearray(TestVoiceNoteLoop.VOICE_BYTES)
+        )
+        bot.get_file = AsyncMock(return_value=tg_file)
+        svc._require_bot = MagicMock(return_value=bot)
+        return svc
+
+    @staticmethod
+    def _voice_event():
+        return {
+            "message_id": 10,
+            "chat_id": 555,
+            "chat_type": "private",
+            "from_id": 777,
+            "from_username": "alice",
+            "is_bot": False,
+            "text": "",
+            "content_type": "voice",
+            "date": "2026-04-15T12:00:00",
+            "has_media": True,
+            "voice": {"file_id": "VOICE-1", "duration": 4, "mime_type": "audio/ogg"},
+            "media": {
+                "kind": "voice",
+                "file_id": "VOICE-1",
+                "mime_type": "audio/ogg",
+                "file_name": "uv.ogg",
+                "duration": 4,
+                "file_path": None,
+                "downloaded": False,
+            },
+        }
+
+    @respx.mock
+    async def test_receive_then_reply_with_a_voice_bubble(self, harness, tmp_path):
+        from pathlib import Path
+
+        import json as _json
+
+        stt_route = respx.post(
+            "https://openrouter.ai/api/v1/audio/transcriptions"
+        ).mock(return_value=httpx.Response(200, json={"text": "cual es el estado del pedido"}))
+        tts_route = respx.post(
+            "https://openrouter.ai/api/v1/audio/speech"
+        ).mock(return_value=httpx.Response(200, content=self.REPLY_BYTES))
+
+        svc = self._bot_with_voice_file()
+        ctx = harness.build_context(workspace_dir=str(tmp_path))
+        waiter = _make_waiter_stub(canned_event=self._voice_event())
+
+        with (
+            _patch_telegram_service(svc),
+            patched_broadcaster(),
+            patch("services.event_waiter", waiter),
+            patched_container(auth_api_keys={"openrouter": "or-test"}),
+            patched_pricing(),
+        ):
+            received = await harness.execute(
+                "telegramReceive",
+                {"sender_filter": "all", "content_type_filter": "media"},
+            )
+            harness.assert_envelope(received, success=True)
+            file_id = received["result"]["media"]["file_id"]
+            assert file_id == "VOICE-1"
+
+            downloaded = await harness.execute(
+                "telegramGetAttachment",
+                {"file_id": file_id, "file_name": "uv.ogg", "kind": "voice"},
+                context=ctx,
+            )
+            harness.assert_envelope(downloaded, success=True)
+            clip_path = downloaded["result"]["rel_path"]
+
+            heard = await harness.execute(
+                "speechToText",
+                {"provider": "openrouter", "audio_file": clip_path},
+                context=ctx,
+            )
+            harness.assert_envelope(heard, success=True)
+            transcript = heard["result"]["transcript"]
+
+            reply = await harness.execute(
+                "textToSpeech",
+                {"provider": "openrouter", "text": f"Recibido: {transcript}"},
+                context=ctx,
+            )
+            harness.assert_envelope(reply, success=True)
+
+            sent = await harness.execute(
+                "telegramSend",
+                {
+                    "recipient_type": "self",
+                    "message_type": "voice",
+                    "media_url": reply["result"]["audio"],
+                },
+                context=ctx,
+            )
+
+        harness.assert_envelope(sent, success=True)
+        # The .ogg landed in the workspace, bytes unmodified.
+        clip = tmp_path / clip_path
+        assert clip.is_file()
+        assert clip.read_bytes() == self.VOICE_BYTES
+        # Whisper saw those bytes, at OpenRouter's host, with the right model.
+        assert b"openai/whisper-large-v3-turbo" in stt_route.calls.last.request.content
+        assert transcript == "cual es el estado del pedido"
+        # Qwen synthesized the reply with the default voice.
+        body = _json.loads(tts_route.calls.last.request.content)
+        assert body["model"] == "qwen/qwen-audio-3.1-tts-flash"
+        assert body["voice"] == "Emily_v3.1"
+        # And the reply went out as a voice bubble with the synthesized bytes,
+        # addressed to the bot owner.
+        voice = svc.send_voice.await_args.kwargs["voice"]
+        assert isinstance(voice, Path)
+        assert voice.is_relative_to(tmp_path)
+        assert voice.read_bytes() == self.REPLY_BYTES
+        assert svc.send_voice.await_args.kwargs["chat_id"] == 42
 
 
 # ============================================================================

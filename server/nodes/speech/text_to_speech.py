@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field, model_validator
 from services.media import AudioRef, write_audio
 from services.plugin import ActionNode, NodeContext, NodeUserError, Operation, TaskQueue
 
-from ..model._credentials import OpenAICredential, SarvamCredential
+from ..model._credentials import OpenAICredential, OpenRouterCredential, SarvamCredential
 from . import _config as speech_config
 from . import _unifier
 from ._base import (
@@ -179,7 +179,7 @@ class TextToSpeechNode(ActionNode):
     # First multi-credential node in the repo. ``ctx.connection(id)`` is a
     # lookup over this tuple, so every provider's key is reachable and the
     # selected one decides which is used.
-    credentials = (OpenAICredential, ElevenLabsCredential, SarvamCredential)
+    credentials = (OpenAICredential, OpenRouterCredential, ElevenLabsCredential, SarvamCredential)
     annotations = {"destructive": False, "readonly": False, "open_world": True}
     task_queue = TaskQueue.REST_API
     usable_as_tool = True

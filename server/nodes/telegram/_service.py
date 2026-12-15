@@ -1146,6 +1146,67 @@ class TelegramService(ServiceSingleton):
             reply_to_message_id=reply_to_message_id,
         )
 
+    async def send_voice(
+        self,
+        chat_id: str | int,
+        voice: Any,
+        caption: Optional[str] = None,
+        parse_mode: Optional[str] = None,
+        duration: Optional[int] = None,
+        disable_notification: bool = False,
+        reply_to_message_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """A voice-note bubble (``sendVoice``).
+
+        ``voice`` is whatever PTB accepts for the field — a URL, a file_id,
+        or a resolved :class:`~pathlib.Path`/``InputFile`` that uploads the
+        workspace bytes. ``duration`` is only forwarded when set; the Bot
+        API measures it itself when the field is absent.
+        """
+        bot = self._require_bot()
+        extras: Dict[str, Any] = {}
+        if duration:
+            extras["duration"] = int(duration)
+        return await self._send_captioned_media(
+            bot.send_voice,
+            media_kw="voice",
+            media=voice,
+            caption=caption,
+            parse_mode=parse_mode,
+            chat_id=chat_id,
+            disable_notification=disable_notification,
+            reply_to_message_id=reply_to_message_id,
+            **extras,
+        )
+
+    async def send_audio(
+        self,
+        chat_id: str | int,
+        audio: Any,
+        caption: Optional[str] = None,
+        parse_mode: Optional[str] = None,
+        duration: Optional[int] = None,
+        disable_notification: bool = False,
+        reply_to_message_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """An audio track (``sendAudio``) — a music-player card, not a
+        voice-note bubble. Same media shapes as :meth:`send_voice`."""
+        bot = self._require_bot()
+        extras: Dict[str, Any] = {}
+        if duration:
+            extras["duration"] = int(duration)
+        return await self._send_captioned_media(
+            bot.send_audio,
+            media_kw="audio",
+            media=audio,
+            caption=caption,
+            parse_mode=parse_mode,
+            chat_id=chat_id,
+            disable_notification=disable_notification,
+            reply_to_message_id=reply_to_message_id,
+            **extras,
+        )
+
     async def send_location(
         self,
         chat_id: str | int,
