@@ -11,7 +11,7 @@ metadata:
 
 # Bucle de corrección
 
-Cómo CARGA reintenta, qué corrige por su cuenta y cuándo se detiene. Los códigos (`E1xx` a `E5xx`) están definidos en `taxonomia-errores-odoo`; la mecánica de `load()` en `odoo-rpc-transporte`; el procedimiento de carga archivo por archivo en `migracion-carga`.
+Cómo CARGA reintenta, qué corrige por su cuenta y cuándo se detiene. Los códigos (`E1xx` a `E5xx`) están definidos en `migracion-taxonomia-errores-odoo`; la mecánica de `load()` en `migracion-odoo-rpc-transporte`; el procedimiento de carga archivo por archivo en `migracion-carga`.
 
 **La carga no es una pasada: es un bucle que converge.** Intentas, clasificas, corriges lo que te toca y vuelves a intentar. Devolver el control ante el primer rechazo deja la base a medias y convierte una carga de una corrida en varias.
 
@@ -56,7 +56,7 @@ mientras queden archivos en pendiente|diferido|parcial y ronda <= 5:
 - **Tope duro: 5 rondas.** Cinco alcanzan para cualquier grafo de dependencias real; más rondas significan que giras sobre un error que no es de orden.
 - **No reintentes sin cambio verificable.** Antes de cada reintento tiene que haber cambiado algo: un campo confirmado con `fields_get`, una dependencia cargada, unas filas apartadas, un orden distinto. Dos rechazos idénticos seguidos son un bucle, no un reintento.
 - **Un módulo ausente no cambia dentro del bucle.** Instalarlo es trabajo humano; sus archivos salen del bucle en la primera ronda.
-- **Escribe el estado al final de cada archivo y al final de cada rodaja (≤ 50 asientos)**, no al final del bucle (`08-carga/estado-carga.json`: `estado`, `intentos`, `ultimo_codigo`, `filas_apartadas`). Si el turno se corta, la siguiente corrida reanuda desde ahí.
+- **Escribe el estado al final de cada archivo**, no al final del bucle (`08-carga/estado-carga.json`: `estado`, `intentos`, `ultimo_codigo`, `filas_apartadas`). Si el turno se corta, la siguiente corrida reanuda desde ahí.
 
 Solo interrumpen la carga: `E500`, una colisión de prefijo xmlid (ver abajo) y la falta de confirmación de producción. Un caso de borde de fila o de archivo **nunca** devuelve el control: se aparta, se anota y se sigue, y los pendientes se entregan juntos al cerrar el bucle.
 
@@ -87,7 +87,7 @@ Un `selection` tiene **clave** (invariable, en inglés) y **etiqueta** (traducid
 
 1. Compara contra las **claves** primero, normalizando (minúsculas, `_` y espacios equivalentes).
 2. Después contra las **etiquetas**. Si la instancia está en español y el valor viene en inglés, pide las etiquetas en inglés: `kwargs={"attributes": ["selection"], "context": {"lang": "en_US"}}`.
-3. Las claves de entrada y salida **no son simétricas** (ver `odoo19-diferencias`): no extrapoles una de la otra.
+3. Las claves de entrada y salida **no son simétricas** (ver `migracion-odoo19-diferencias`): no extrapoles una de la otra.
 
 **Un match tiene que ser único, y un código corto no se resuelve por parecido.** Un valor de 2 o 3 caracteres (`AT`, `US`, `01`) que no calza exacto con ninguna clave ni etiqueta es una definición, no un candidato: el parecido produce una clave plausible y equivocada que Odoo acepta sin protestar, y eso es peor que el rechazo.
 
@@ -95,7 +95,7 @@ Un `selection` tiene **clave** (invariable, en inglés) y **etiqueta** (traducid
 
 ## "Ya existe"
 
-**Antes de clasificar, mira el nombre de la constraint.** Si dice `ir_model_data_module_name_uniq_index`, el error es tuyo: cargaste con `create` y registraste el xmlid a mano. Rehaz el archivo con `load` y no vuelvas a escribir en `ir.model.data`. Revisa si quedaron registros creados sin xmlid (un `search_read` del modelo cruzado contra `ir.model.data`): son huérfanos que `load()` no reconoce y hay que borrar antes de recargar, o quedan duplicados invisibles.
+**Antes de clasificar, mira el nombre de la constraint.** Si dice `ir_model_data_module_name_uniq_index`, el error es tuyo: cargaste con `create` y registraste el xmlid a mano. Rehaz el archivo con `load` y no vuelvas a escribir en `ir.model.data`. Revisa si quedaron registros creados sin xmlid (un `search_read` del modelo cruzado contra `ir.model.data`, **acotado a los xmlids de esta corrida**): pueden ser huérfanos que `load()` no reconoce — pero también registros de plantilla, terceros del cliente o creaciones ajenas a esta sesión. Antes de borrar ninguno: verifica que no tenga asientos publicados (`account.move.line` que lo referencie), respalda el registro y **confírmalo con el consultor** — la regla de `migracion-carga` vale aquí: lo publicado en contabilidad no se deshace, y los datos del cliente no los escribe un agente (`migracion-auditoria`).
 
 Con cualquier otra constraint hay dos causas con tratamiento opuesto:
 
@@ -114,7 +114,7 @@ Ya pasó por validación, así que si aparece acá el mundo cambió, o se resolv
 
 - **No existe y lo produce un archivo anterior que se cargó OK** → ese archivo cargó menos filas de las que crees; revisa su bitácora (algún lote traía errores leídos como éxito).
 - **No existe y es un xmlid nativo** (`base.*`, `uom.*`) → módulo no instalado o nombre distinto en esta versión. Verifica el `state` del módulo: instalado → `referencia_no_resuelta`; no instalado → `modulo_faltante`.
-- **No existe y es de la localización** → no concluyas "módulo ausente": ver `localizacion-chile`.
+- **No existe y es de la localización** → no concluyas "módulo ausente": ver `migracion-localizacion-chile`.
 - **Existe pero apunta a otro modelo** → el diseño referencia el objeto equivocado: definición, no lo fuerces.
 
 **No crees el registro faltante para que la referencia resuelva.** Un `res.partner` o una `product.category` inventada deja basura que aparece en un informe contable seis meses después.
@@ -133,14 +133,6 @@ Ya pasó por validación, así que si aparece acá el mundo cambió, o se resolv
 3. Si un archivo quedó a medias, di los rangos exactos: "filas 2-301 cargadas, 302-412 no".
 4. `carga_completa: false` siempre que haya una fila fuera.
 5. Acumula en `08-carga/capacidades-instancia.json` lo que el caso enseñó **sobre la instancia**, no sobre los datos: remapeos que terminaron `cargado`, campos que `fields_get` no reporta, claves de `selection` resueltas (con la lista completa), xmlids resueltos y su vía, referencias inexistentes con su causa y dueño, llamadas que devolvieron `cannot be called remotely`, ajustes encendidos con su valor anterior, reglas de xmlid verificadas **con su contraejemplo**, tamaño de lote. Un remapeo que probaste y volvió a fallar no va ahí: solo lo confirmado.
-
-## Turnos que se cortan (respuesta vacía)
-
-El patrón a evitar: una misión grande consume todas las iteraciones del turno y muere sin respuesta final. Protocolo:
-
-1. **Rodaja ≤ 50 asientos por tarea**; checkpoint en `estado-carga.json` tras cada rodaja (rango de xmlids, asientos, totales, estado).
-2. **Write-first:** informes y evidencia al disco antes de redactar la respuesta final; respuesta final corta (< 1500 caracteres) apuntando a archivos. Si el turno se agota, el checkpoint ya está en disco.
-3. **Reanudación DB-primero:** antes de repetir o continuar, verifica en Odoo el estado real de los xmlids del rango (`ir.model.data`); el informe puede mentir, la base no.
 
 ## Nunca
 

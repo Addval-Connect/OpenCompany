@@ -1,5 +1,5 @@
 ---
-name: odoo-rpc-transporte
+name: migracion-odoo-rpc-transporte
 description: Transporte JSON-RPC y load() — la herramienta odoo_jsonrpc, sus métodos por rol, el override por llamada y la economía de llamadas.
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -11,7 +11,7 @@ metadata:
 
 # Odoo RPC: transporte y `load()`
 
-Cómo se habla con Odoo desde `odoo_jsonrpc`. Lo cargan el Analista, el Transformador y el Auditor (escritura prohibida por regla del flujo: solo operaciones de consulta; no hay candado de permisos — ver `entornos-y-seguridad`) y CARGA (lectura y escritura). La taxonomía de errores está en `taxonomia-errores-odoo`, el bucle de corrección en `bucle-de-correccion-migracion` y las reglas de entorno en `entornos-y-seguridad`.
+Cómo se habla con Odoo desde `odoo_jsonrpc`. Lo cargan el Analista, el Transformador y el Auditor (escritura prohibida por regla del flujo, sin candado de permisos — ver `migracion-entornos-y-seguridad`) y CARGA (consultas más escritura en su etapa). La taxonomía de errores está en `migracion-taxonomia-errores-odoo`, el bucle de corrección en `bucle-de-correccion` y las reglas de entorno en `migracion-entornos-y-seguridad`.
 
 ## Qué puede cada rol
 
@@ -20,7 +20,7 @@ Cómo se habla con Odoo desde `odoo_jsonrpc`. Lo cargan el Analista, el Transfor
 | Analista, Transformador y Auditor | `search_read`, `read`, `search`, `search_count`, `fields_get`; `call` solo con métodos de lectura (`default_get`) |
 | CARGA | Todo lo anterior, más `load`, `create`, `write`, `unlink` y `call` de acciones |
 
-Ningún agente salvo CARGA llama a `load`, `create`, `write` ni `unlink`, aunque su credencial lo permita.
+Ningún agente salvo CARGA llama a `load`, `create`, `write`, `unlink` ni `call` de acciones, aunque su credencial lo permita: la separación es una **regla de este flujo**, no un permiso de Odoo. Odoo no la distingue, así que una llamada de escritura de otro agente no se distinguiría de una de CARGA — por eso la regla manda igual.
 
 ## La herramienta
 
@@ -42,7 +42,7 @@ Devuelve `{ok: true, result: …}` o `{ok: false, error: {...}}`. El esquema es 
 
 ### Override de instancia por llamada (opcional, todo o nada)
 
-Por defecto la llamada corre contra la instancia configurada en el nodo. Para apuntar a **otra** instancia, pasa la conexión completa en la llamada: `host` (sin esquema ni ruta), `db`, `username` y `api_key` — **los cuatro juntos o ninguno**; un override parcial se rechaza antes de salir a la red, porque emparejaría un host con las credenciales de otra instancia. Nunca mezcles un override con las credenciales guardadas del nodo. Usos legítimos: credenciales entregadas explícitamente por el consultor en la sesión y verificación de instancia; para el trabajo planificado del proyecto manda `entornos-y-seguridad`.
+Por defecto la llamada corre contra la instancia configurada en el nodo. Para apuntar a **otra** instancia, pasa la conexión completa en la llamada: `host` (sin esquema ni ruta), `db`, `username` y `api_key` — **los cuatro juntos o ninguno**; un override parcial se rechaza antes de salir a la red, porque emparejaría un host con las credenciales de otra instancia. Nunca mezcles un override con las credenciales guardadas del nodo. Usos legítimos: credenciales entregadas explícitamente por el consultor en la sesión y verificación de instancia; para el trabajo planificado del proyecto manda `migracion-entornos-y-seguridad`.
 
 
 ## Transporte legacy, no JSON-2
@@ -51,7 +51,7 @@ Odoo 19 introdujo la API JSON-2 y anunció la eliminación de `/xmlrpc`, `/xmlrp
 
 Consecuencias para ti:
 
-- Los errores no llegan como códigos HTTP semánticos, sino dentro del `error` del JSON-RPC. Un registro inexistente y una regla de negocio violada llegan con la misma forma: clasifica por el **texto** (`taxonomia-errores-odoo`).
+- Los errores no llegan como códigos HTTP semánticos, sino dentro del `error` del JSON-RPC. Un registro inexistente y una regla de negocio violada llegan con la misma forma: clasifica por el **texto** (`migracion-taxonomia-errores-odoo`).
 - No hay endpoint por modelo: siempre `model` + `method`.
 - Cualquier método del ORM que no esté en la lista corta se alcanza con `method="call"` + `method_name`.
 

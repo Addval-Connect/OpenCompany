@@ -20,7 +20,7 @@ Fuente única de verdad sobre dónde vive cada dato, qué forma tiene y quién l
 | Coordinador de Migración | Programa tareas, habla con el consultor, verifica | no |
 | Analista de Migración | Entiende el formato de origen, mide su calidad, diseña el mapeo | no |
 | Transformador de Migración | Convierte el origen en lotes listos para cargar | no |
-| Auditor de Migración | Valida lotes antes de cargar y prueba la cuadratura antes y después. **Independiente**: nunca construye ni carga lo que audita | no (escritura prohibida por regla del flujo, sin candado de permisos — ver `entornos-y-seguridad`) |
+| Auditor de Migración | Valida lotes antes de cargar y prueba la cuadratura antes y después. **Independiente**: nunca construye ni carga lo que audita | no (escritura prohibida por regla del flujo, sin candado de permisos — ver `migracion-entornos-y-seguridad`) |
 | CARGA Migración | Único que escribe en Odoo | **sí** |
 
 Un worker no decide el avance: devuelve su resultado y el Coordinador abre la tarea siguiente. Si detecta algo que no sabe resolver, escribe una definición abierta y devuelve el control; nunca salta ni delega.
@@ -39,7 +39,8 @@ El `context` de una tarea lleva solo rutas y datos livianos, nunca contenido de 
 migracion/
 ├── 00-entrada/       fuente/ (archivos del sistema de origen), alcance.md
 ├── 01-analisis/      perfil-fuente.json, calidad-fuente.json, control-fuente.json,
-│                     definiciones-requeridas.md, preguntas-abiertas.md
+│                     definiciones-requeridas.md, preguntas-abiertas.md,
+│                     jev-analista.jsonl (registro del JEV del Analista)
 ├── 02-instancia/     introspeccion.json, preparacion-instancia.json
 ├── 03-diseno/        estrategia.yaml, mapeo.yaml, tareas.yaml, casos-control.yaml
 ├── 04-mapeos/        mapeo-*.csv, mapeo-*.meta.json, INSTRUCTIVO.md   (propuestas del Analista)
@@ -62,15 +63,28 @@ Los números de carpeta son el orden del proceso, no una jerarquía.
 | `00-entrada/*` | Coordinador (guarda lo que entrega el consultor; **nunca abre** los archivos del origen) | Analista, Transformador |
 | `01-analisis/*` (salvo `preguntas-abiertas.md`) | Analista | todos |
 | `01-analisis/preguntas-abiertas.md` | cualquiera, **solo en append** | Coordinador |
+| `01-analisis/definiciones-requeridas.md` | Analista; las columnas `respuesta:`, `respondido_por:` y `respondido_en:` las rellena el Coordinador, **solo en append** | todos |
 | `02-instancia/*` | Analista | todos |
 | `03-diseno/*`, `04-mapeos/*` | Analista | todos |
 | `05-validados/*` | Coordinador (transcribe lo que devuelve el consultor) | Transformador, Auditor, CARGA |
 | `06-lotes/*` | Transformador | Auditor, CARGA |
-| `07-auditoria/*` | Auditor | CARGA, Coordinador |
+| `07-auditoria/*` (salvo `definiciones-auditoria.md`) | Auditor | CARGA, Coordinador |
+| `07-auditoria/definiciones-auditoria.md` | Auditor; las columnas `respuesta:`, `respondido_por:` y `respondido_en:` las rellena el Coordinador, **solo en append** | CARGA, Coordinador |
 | `08-carga/*` | CARGA | todos |
 | `coordinador/*` | Coordinador | — |
 
 **Regla dura: un agente nunca escribe en un archivo que no es suyo.** Si necesita corregir algo aguas arriba, escribe una entrada en `preguntas-abiertas.md` y devuelve el control. Quien enriquece un archivo propio lo relee antes de escribir.
+
+**Transcripción de respuestas (única excepción a la regla dura):** las respuestas del consultor las transcribe siempre el Coordinador, rellenando en append las columnas `respuesta:`, `respondido_por:` y `respondido_en:` de los archivos de definición: P2 y P3 en `01-analisis/definiciones-requeridas.md` (archivo del Analista) y P4 en `07-auditoria/definiciones-auditoria.md` (archivo del Auditor). Fuera de esas columnas, el Coordinador no escribe en carpetas ajenas.
+
+## Naturaleza de las reglas
+
+Este contrato distingue dos clases de regla, y las auditorías deben contarlas distinto:
+
+- **Con candado técnico en la plataforma** (se cumple por topología o configuración, no por obediencia): el aislamiento de JEV (el nodo `jev` está cableado solo al Coordinador y al Analista); el disparador de correo solo despierta con correos no leídos de la carpeta `Migración` y los marca leídos (`mark_as_read`, idempotencia física del disparador); el scoping de `mounts` en los nodos `dataSource`.
+- **Conductuales** (se cumplen por esta regla escrita; la plataforma no las impone): el alcance de métodos RPC de Odoo por agente (consultas para Analista, Transformador y Auditor; escritura solo en la etapa de CARGA); el modo append de `preguntas-abiertas.md` y de las columnas `respuesta:`; la integridad de los scripts verificados (se copian, no se reescriben); los destinatarios y el modo de envío del correo (`send`, sin `reply`/`reply_all`); la identidad del emisor del chat; la concurrencia de tareas; `body_type="html"`.
+
+Una regla conductual no es una regla débil: es la forma normal de este flujo. Lo que la plataforma no impone lo impone este contrato, y declarar la diferencia es lo que permite auditar honestamente qué está candado y qué no.
 
 ## Obsolescencia
 
@@ -93,7 +107,7 @@ respondido_por:
 respondido_en:
 ```
 
-`motivo` ∈ `modulo_faltante` | `campo_inexistente` | `referencia_no_resuelta` | `regla_negocio` | `entorno_produccion` | `alcance_no_declarado` | `instancia_no_preparada` | `defecto_fuente` | `columna_dudosa` | `diario_no_verificable` | `descuadre` | `aprobacion_cuadratura` | `definicion_requerida` | `otro`. El enum crece aquí.
+`motivo` ∈ `modulo_faltante` | `campo_inexistente` | `referencia_no_resuelta` | `regla_negocio` | `entorno_produccion` | `alcance_no_declarado` | `instancia_no_preparada` | `defecto_fuente` | `columna_dudosa` | `diario_no_verificable` | `descuadre` | `aprobacion_cuadratura` | `definicion_requerida` | `xmlid_empresa_faltante` | `otro`. El enum crece aquí.
 
 ### `03-diseno/estrategia.yaml`
 
@@ -176,12 +190,19 @@ Escribe solo CARGA. `estado-carga.json` tiene un objeto por fase y lote con `est
 
 ```json
 {"sesion_id": "uuid", "empresa": "acme",
+ "entorno": {"base": "adv_acme_40765102", "rama": "staging",
+             "produccion_habilitada": false, "staging_confirmado": false},
  "consultores_autorizados": ["consultor@cliente.cl"],
  "mensajes_procesados": ["<message_id>"],
  "hilos": [{"id": "H-001", "message_id": "...", "asunto": "...", "punto": "P2",
             "items": ["D-01"], "enviado_en": "iso8601", "respondido": false}],
  "autorizacion_produccion": null}
 ```
+
+`entorno` lo fija el Coordinador al arrancar el proyecto (base y rama reales de este despliegue)
+y es la autoridad de la que leen `migracion-entornos-y-seguridad` y `puntos-de-control-migracion`:
+`produccion_habilitada` habilita la P5 completa; `staging_confirmado` registra el ensayo en staging.
+Sin el bloque, ninguna lógica de autorización de producción se activa.
 
 `consultores_autorizados` se fija al arrancar el proyecto; si está vacía, el Coordinador no actúa sobre ninguna respuesta. No guarda el estado de los puntos de control: eso se lee de los archivos.
 

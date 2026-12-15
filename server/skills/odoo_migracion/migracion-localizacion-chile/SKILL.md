@@ -1,5 +1,5 @@
 ---
-name: localizacion-chile
+name: migracion-localizacion-chile
 description: Lo que cambia al migrar contabilidad en Chile (l10n_cl) — RUT, folios, IVA, códigos de cuenta y paquete fiscal.
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -23,11 +23,11 @@ Lo que cambia al implementar Odoo en Chile (`l10n_cl`). Lo cargan el Analista, e
 - **En el campo `vat`:** el consultor lo escribe como lo muestra Odoo. Respeta lo que la instancia acepta.
 - **Cálculo del DV** (módulo 11), para *sugerir* el correcto en un mensaje de error: multiplica los dígitos del cuerpo, de derecha a izquierda, por 2, 3, 4, 5, 6, 7 y vuelve a 2; suma; calcula `11 - (suma mod 11)`; 11 es `0`, 10 es `K`. Ejemplo: cuerpo `76123456` → DV `7`.
 
-`[observado en proyecto]` Con `l10n_cl` instalado, Odoo valida el DV **al escribir**: un DV incorrecto rechaza la fila entera aunque el resto esté perfecto, y el mensaje habla de formato aunque el formato esté bien. Por eso el validador solo rechaza un DV si la instancia lo aplica (`taxonomia-errores-odoo`: `E210`); y siempre sugiere el candidato.
+`[observado en proyecto]` Con `l10n_cl` instalado, Odoo valida el DV **al escribir**: un DV incorrecto rechaza la fila entera aunque el resto esté perfecto, y el mensaje habla de formato aunque el formato esté bien. Por eso el validador solo rechaza un DV si la instancia lo aplica (`migracion-taxonomia-errores-odoo`: `E210`); y siempre sugiere el candidato.
 
 ## Tipo de contribuyente
 
-`[observado en proyecto]` El campo es `l10n_cl_sii_taxpayer_type` (no `l10n_cl_taxpayer_type`) y sus claves son strings `1` a `4`. No confundirlo con `res.partner.type` (`contact`, `invoice`, `delivery`, `other`): una columna `type` llena con `1` es una columna intoxicada (`bucle-de-correccion-migracion`).
+`[observado en proyecto]` El campo es `l10n_cl_sii_taxpayer_type` (no `l10n_cl_taxpayer_type`) y sus claves son strings `1` a `4`. No confundirlo con `res.partner.type` (`contact`, `invoice`, `delivery`, `other`): una columna `type` llena con `1` es una columna intoxicada (`bucle-de-correccion`).
 
 ## El paquete fiscal y sus xmlids
 

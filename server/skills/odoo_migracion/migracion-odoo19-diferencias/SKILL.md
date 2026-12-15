@@ -1,5 +1,5 @@
 ---
-name: odoo19-diferencias
+name: migracion-odoo19-diferencias
 description: Nombres de campo y claves de selection que cambiaron en Odoo 19 — hipótesis de trabajo; fields_get es la única autoridad.
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -11,7 +11,7 @@ metadata:
 
 # Odoo 19: diferencias observadas
 
-Nombres de campo y claves de `selection` que han fallado en proyectos anteriores por haber cambiado entre versiones. **Todo lo de este skill es una hipótesis de trabajo**, no una autoridad: viene de errores observados en proyectos previos, sin fecha ni instancia registradas. `fields_get` sobre la instancia real sigue siendo la única autoridad (`odoo-rpc-transporte`). Úsalo para saber **dónde mirar primero**, no para escribir un nombre sin verificarlo.
+Nombres de campo y claves de `selection` que han fallado en proyectos anteriores por haber cambiado entre versiones. **Todo lo de este skill es una hipótesis de trabajo**, no una autoridad: viene de errores observados en proyectos previos, sin fecha ni instancia registradas. `fields_get` sobre la instancia real sigue siendo la única autoridad (`migracion-odoo-rpc-transporte`). Úsalo para saber **dónde mirar primero**, no para escribir un nombre sin verificarlo.
 
 ## Cómo se usa
 

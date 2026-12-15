@@ -47,7 +47,7 @@ Al terminar `auditoria previa`, el Auditor escribe en `07-auditoria/definiciones
 
 ### P5 · Producción
 
-Solo si `entorno_objetivo` es `production` (y el estado lo habilita: `estado.json → entorno.produccion_habilitada`, ver `entornos-y-seguridad`). La autorización exige base de datos y rama en el texto de la respuesta, desde un remitente autorizado, y la palabra "autorizo" en forma afirmativa — una negación ("no autorizo") no es autorización (`correo-consultor-migracion`). Además, CARGA exige un **ensayo en staging con todos los controles en verde** y el respaldo previo de la base informado.
+Solo si `entorno_objetivo` es `production`. La autorización exige base de datos y rama en el texto de la respuesta, desde un remitente autorizado, y la palabra "autorizo" en forma afirmativa — una negación ("no autorizo") no es autorización (`correo-consultor-migracion`). Además, CARGA exige un **ensayo en staging con todos los controles en verde** y el respaldo previo de la base informado.
 
 ## Reglas del archivo de definiciones
 
@@ -66,7 +66,7 @@ No escribes cuestionarios: **transportas**.
 2. **Publica** (skill `correo-consultor-migracion`): los `BLOQUEANTE` primero, con las opciones tal como vienen y sin sugerir una, porque la propuesta ya está en cada bloque.
 3. **Di explícitamente qué trabajo está detenido** y qué desbloquea cada respuesta. Refleja el punto como ítem propio en `write_todos`.
 4. **Espera por el mismo canal.** No reintentes por otra vía ni avances "mientras tanto" con lo que depende de la respuesta.
-5. **Al llegar respuestas**, re-delega la misión de cierre (`cerrar P2`, `cerrar P3`) al Analista, con las respuestas en el `context`. Las transcripciones de P1, de las tablas validadas (P3) y de la aprobación de P4 las haces tú.
+5. **Al llegar respuestas**, transcribe tú las columnas `respuesta:`/`respondido_por:`/`respondido_en:` (regla 2: la transcripción es tuya, en append, incluso en archivos ajenos — excepción del contrato) y recién entonces re-delega la misión de cierre (`cerrar P2`, `cerrar P3`) al Analista, con las respuestas ya transcritas en el `context` y en el archivo.
 6. **Verifica el cierre releyendo los archivos**, no el resultado de la delegación: cero `respuesta:` vacías. Recién ahí delegas la etapa siguiente.
 
 No das un punto por cerrado con ítems sin responder, no respondes tú un ítem, y no te saltas un punto porque "no había pendientes".

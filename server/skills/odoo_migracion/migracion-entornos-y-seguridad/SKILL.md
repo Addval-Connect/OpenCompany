@@ -1,5 +1,5 @@
 ---
-name: entornos-y-seguridad
+name: migracion-entornos-y-seguridad
 description: Reglas de credenciales, entornos y producción — qué puede escribir CARGA y qué verifican los flujos al leer.
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -16,8 +16,8 @@ Reglas de credenciales, entornos y producción. Las aplica CARGA al escribir; el
 ## Credenciales
 
 - La API key vive en el parámetro `api_key` del nodo (marcado secreto) o en la variable de entorno `ODOO_API_KEY`. **Nunca** en el repositorio, en `estrategia.yaml`, en un mapeo, en un artefacto del proyecto, ni en una bitácora o informe. Si ves una clave en un archivo, es un hallazgo de seguridad: repórtala como alerta, no la copies.
-- **Usuario dedicado de integración con lectura y escritura (R+W)**, nunca la cuenta personal de un consultor: la trazabilidad de la carga y la rotación de la clave dependen de eso. Ambos nodos `odooJsonRpc` (escritura y consulta) usan ese mismo usuario: **este despliegue no dispone de un usuario de solo lectura**, y no es posible crearlo.
-- **El candado "solo CARGA escribe" es topológico y conductual, no de permisos.** El nodo de escritura (`odooJsonRpc:1`) está cableado como herramienta únicamente a CARGA — esa es la garantía estructural. El canal de consulta (`odooJsonRpc:2`), compartido por Analista, Transformador y Auditor con el mismo usuario R+W, se rige por regla del flujo: solo operaciones de consulta (`search`, `read`, `fields_get`, `read_group`); crear o escribir por ese canal está prohibido y el Auditor verifica esa restricción en cada revisión. Si en el futuro existiera un usuario de solo lectura disponible, la separación de credenciales se restablece.
+- **Un solo usuario para todo el flujo**, nunca la cuenta personal de un consultor: la trazabilidad de la carga y la rotación de la clave dependen de eso.
+- **Un solo usuario, sin candado técnico de lectura.** No hay un usuario de solo lectura separado (y no es posible crearlo): el Analista, el Transformador y el Auditor acceden con el mismo usuario R+W que CARGA, y la restricción a consultas es una **regla de conducta de este flujo**, no una garantía de Odoo. El candado estructural es topológico: el nodo de escritura (`odooJsonRpc:1`) está cableado como herramienta únicamente a CARGA; el canal de consulta (`odooJsonRpc:2`) llega a los otros tres, así que una llamada de escritura suya no se distinguiría de una de CARGA — la regla manda igual y las auditorías la cuentan como conductual (contrato, "Naturaleza de las reglas"). El Auditor verifica en cada revisión que sus operaciones sean solo de consulta.
 - El acceso a la API externa solo está disponible en planes Custom de Odoo. Si `common.login` responde negativo con credenciales correctas, esa es la causa probable.
 - Un fallo de login o permisos (`E500`) se resuelve en las credenciales del nodo: **no pruebes otro host**.
 
@@ -31,10 +31,10 @@ Ramas de Odoo.sh: `production`, `staging`, `development`. El entorno objetivo es
 
 ## Entorno del proyecto (leído del estado)
 
-El flujo opera **exclusivamente contra la base y rama declaradas en `estado.json` → `entorno`** (`base`, `rama`, `produccion_habilitada`, `staging_confirmado`): es la única base con la que los nodos `odooJsonRpc` están conectados; ninguna escritura puede alcanzar otra base. La maquinaria de producción se activa por estado, no por texto del prompt:
+El flujo opera contra la base y rama declaradas en `estado.json` → `entorno` (`base`, `rama`, `produccion_habilitada`, `staging_confirmado`): la configuración persistida de los nodos `odooJsonRpc` apunta a esa base, pero **un override de instancia por llamada cambia de instancia** — es la excepción explicita: si el agente pasa override (host/db/usuario/key completos), la llamada corre contra esa otra instancia y exige la misma autorización que una escritura en producción (P5). La maquinaria de producción se activa por estado, no por texto del prompt:
 
 - **`produccion_habilitada: false`** (despliegues de prueba y staging): toda la lógica de autorización de producción (P5, `autorizacion_produccion`, ensayo desde cero, confirmación de base y rama, respaldo previo) queda **fuera de alcance**: no la pidas, no la verifiques y no detengas cargas por ella. `ensayo_desde_cero` se reporta como `no_aplica_entorno`.
-- **`produccion_habilitada: true`**: la P5 completa aplica — autorización con base de datos y rama en el texto de la respuesta de un remitente autorizado, registrada en `estado.json` antes de la primera escritura; el ensayo desde cero y el respaldo previo vuelven a ser requisito, y los aviso de producción de los skills vuelven a ser requisitos del turno.
+- **`produccion_habilitada: true`**: la P5 completa aplica — autorización con base de datos y rama en el texto de la respuesta de un remitente autorizado, registrada en `estado.json` antes de la primera escritura; el ensayo desde cero y el respaldo previo vuelven a ser requisito, y los avisos de producción de los skills vuelven a ser requisitos del turno.
 - `staging_confirmado: true` declara que la base conectada cumple el rol de staging (neutralizada): QA y ensayos corren contra ella sin autorización adicional.
 
 Las reglas de arriba (QA y ensayos jamás contra producción) conservan su valor como política del método; en cada despliegue, la base declarada en `estado.json` cumple el rol que su estado declara.

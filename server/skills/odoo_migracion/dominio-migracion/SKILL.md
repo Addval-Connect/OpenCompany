@@ -96,7 +96,7 @@ La migración se acepta por cuadratura contra el origen. Cada control es un caso
 
 ## 7. Particularidades de Chile
 
-- **Terceros.** Se emparejan por RUT normalizado (sin puntos ni guion, con dígito verificador), igual que el xmlid (`localizacion-chile`). Un RUT inválido es un dato a corregir en el origen, no a "arreglar" al migrar.
+- **Terceros.** Se emparejan por RUT normalizado (sin puntos ni guion, con dígito verificador), igual que el xmlid (`migracion-localizacion-chile`). Un RUT inválido es un dato a corregir en el origen, no a "arreglar" al migrar.
 - **Números.** `[conocimiento general]` Los sistemas locales suelen exportar con punto de miles y coma decimal, y fechas `DD/MM/AAAA`. Se detecta por archivo en el perfilado; nunca se asume.
 - **UF y moneda extranjera.** Se conserva el monto original, la moneda y el tipo de cambio del origen cuando existan.
 - **SII.** `[conocimiento general]` Los libros de compras y ventas de períodos ya declarados siguen siendo los del origen: la migración no los regenera ni reemite nada. El folio del documento original, si el origen lo trae, se conserva solo como referencia de texto, nunca como folio de Odoo `[por confirmar con el consultor]`.

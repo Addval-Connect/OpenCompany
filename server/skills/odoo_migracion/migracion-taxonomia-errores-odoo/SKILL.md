@@ -1,5 +1,5 @@
 ---
-name: taxonomia-errores-odoo
+name: migracion-taxonomia-errores-odoo
 description: Definición única de los códigos de error E1xx a E5xx — clasificación por texto y quién corrige cada uno.
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -36,11 +36,11 @@ Clasificación común del Transformador y el Auditor (validación) y de CARGA. *
 
 ## Clasificar por el texto del mensaje
 
-Los errores llegan todos con la misma forma (ver `odoo-rpc-transporte`), así que se clasifican por lo que dicen:
+Los errores llegan todos con la misma forma (ver `migracion-odoo-rpc-transporte`), así que se clasifican por lo que dicen:
 
 | El mensaje dice | Es | Acción |
 |---|---|---|
-| `No matching record found for external id …` | `E300` | ¿Lo produce otro archivo del plan? → difiere. Si no, ver `bucle-de-correccion-migracion` |
+| `No matching record found for external id …` | `E300` | ¿Lo produce otro archivo del plan? → difiere. Si no, ver `bucle-de-correccion` |
 | …lo mismo, pero el valor **no tiene forma de xmlid** (`CPO/Stock`) | tu error | Cabecera con `/id` de más: quítale el `/id` y Odoo lo busca por nombre |
 | `Invalid field 'X' in 'Y'` / `Invalid field Y.X in condition (...)` | `E110` | `fields_get`, corrige y reintenta una vez |
 | Cabecera desconocida que `fields_get` tampoco explica | `E100` | Defecto de plantilla |
@@ -48,7 +48,7 @@ Los errores llegan todos con la misma forma (ver `odoo-rpc-transporte`), así qu
 | `Object … doesn't exist` / un campo que solo trae un módulo | `E510` | Verifica el módulo; no lo instales |
 | `The method '…' cannot be called remotely` | `E520` | No hay reintento |
 | `duplicate key … "ir_model_data_module_name_uniq_index"` | tu error | Usaste `create` donde va `load` |
-| `already exists` / `duplicate key` en otro unique | `E400` o recarga | Ver `bucle-de-correccion-migracion` |
+| `already exists` / `duplicate key` en otro unique | `E400` o recarga | Ver `bucle-de-correccion` |
 | Texto de un `_constraint` o de un `ValidationError` | `E400` | Regla de negocio |
 | `Access Denied` / `not allowed to` | `E500` | Permisos del usuario de integración: detén |
 | Timeout, 502/503, conexión cerrada | `E500` | Verifica antes de reintentar |

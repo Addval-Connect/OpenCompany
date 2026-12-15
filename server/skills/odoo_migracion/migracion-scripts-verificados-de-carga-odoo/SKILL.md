@@ -1,5 +1,5 @@
 ---
-name: scripts-verificados-de-carga-odoo
+name: migracion-scripts-verificados-de-carga-odoo
 description: "Los scripts ya probados que convierten un CSV de lote en el payload de load() sin prueba y error: S1 (conversión) y S2 (cuarentena de mensajes)."
 allowed-tools: process_manager odoo_jsonrpc data
 metadata:
@@ -29,11 +29,11 @@ Tu criterio se gasta en lo que el script no puede decidir: si un match ambiguo e
 No la reordenes ni te saltes pasos; cada uno existe porque su ausencia produjo un fallo real.
 
 ```
-1. una vez por modelo:  odoo_jsonrpc  fields_get  ->  guardalo en 08-carga/campos-<modelo>.json
+1. una vez por modelo:  odoo_jsonrpc  fields_get  ->  guardalo en 08-carga/campos-<modelo>.json  (guarda la respuesta completa del nodo: S1 acepta el sobre {ok, result, ...} o el dict crudo de campos)
 2. por archivo:         process_manager  S1  (python3 s1_carga.py; la salida llega por stdout)
 3. lee "avisos" y "descartes_columna" ANTES de llamar a Odoo
-4. quita de "data" las filas de "filas_a_apartar_antes_de_enviar"  (son rechazos garantizados)
-5. odoo_jsonrpc  load  con fields y data
+4. quita de "data" las filas cuyo indice 0-based este en "filas_rechazadas_0based"  (son rechazos garantizados; los numeros de "filas_a_apartar_antes_de_enviar" son numeros de fila CSV: indice = numero - 2)
+5. odoo_jsonrpc  load  con fields y values (las filas viajan en "values", no en "data")
 6. si vuelve "messages":  process_manager  S2  (python3 s2_cuarentena.py; salida por stdout)
 7. read-back de 2-3 xmlids del lote, y segunda corrida para probar idempotencia
 ```
@@ -180,15 +180,25 @@ GENERADOS_POR_PLANTILLA = ["account.tax", "account.account", "account.journal", 
 
 ES_XMLID = re.compile(r"^[a-z0-9_]+\.[A-Za-z0-9_.\-]+$")
 
-campos = json.loads(leer("08-carga/campos-" + MODELO + ".json"))["campos"]
+# paso 1 guarda la respuesta del nodo tal cual: {ok, model, method, result, error},
+# con el dict de campos en "result" — pero si el agente guardo el dict crudo, tambien
+# sirve. Aceptamos ambas formas en vez de KeyError a ciegas.
+_crudo = json.loads(leer("08-carga/campos-" + MODELO + ".json"))
+campos = _crudo["campos"] if isinstance(_crudo, dict) and "campos" in _crudo else _crudo
 
 remap = {}
 xmlmap = {}
 selmap = {}
+cap = {}
+cap_aviso = ""
 try:
     cap = json.loads(leer("08-carga/capacidades-instancia.json"))
-except Exception:
-    cap = {}
+    if not cap:
+        raise ValueError("archivo sin entradas")
+except Exception as _e:
+    # distinguir "archivo ausente" de "sin entradas": si falta, los remapeos/xmlids/
+    # valores aprendidos NO se aplican y el lote puede traer xmlids que no resolvimos.
+    cap_aviso = f"capacidades-instancia.json no disponible ({_e}): los remapeos, xmlids resueltos y valores confirmados del ensayo NO se aplican a este lote. Resolver xmlids a mano o regenerar el archivo antes de enviar."
 for e in cap.get("remapeos_confirmados", []):
     if e.get("modelo") == MODELO and e.get("campo") in campos:
         remap[e.get("cabecera")] = e.get("campo")
@@ -212,6 +222,8 @@ for r in rows[1:]:
         filas.append(r)
 
 avisos = []
+if cap_aviso:
+    avisos.append({"codigo": "E100", "detalle": cap_aviso})
 descartes = []
 remapeos = []
 fields = []
@@ -267,6 +279,14 @@ obligatorios = []
 for k in campos:
     if campos[k].get("required"):
         obligatorios.append(k)
+
+# E100 fatal: sin columna id, load() crea un registro nuevo en cada corrida (la carga
+# deja de ser idempotente y el read-back del paso 7 no la salva). Abortar antes de
+# construir data, no con un aviso que se pierda entre los demas.
+bases = [f.split("/")[0] for f in fields]
+if "id" not in bases:
+    print(json.dumps({"error": "E100", "detalle": "el CSV no tiene columna id. Sin id, cada corrida duplica los registros. Agrega la columna id con los xmlid prefijados (" + PREFIJO + ".*) y vuelve a correr S1."}))
+    raise SystemExit(1)
 
 data = []
 apartar = []
@@ -335,6 +355,11 @@ while i < len(filas):
         if base == "id" and v != "" and not v.startswith(PREFIJO + "."):
             avisos.append({"fila": fila_csv, "columna": "id", "valor": v, "codigo": "E210",
                            "detalle": "el xmlid no lleva el prefijo " + PREFIJO})
+        if base == "id" and v == "":
+            avisos.append({"fila": fila_csv, "columna": "id", "valor": "", "codigo": "E100",
+                           "detalle": "celda id vacia: la fila duplica el registro en cada corrida. La fila entra a apartar."})
+            if fila_csv not in apartar:
+                apartar.append(fila_csv)
         if base in obligatorios and v == "":
             avisos.append({"fila": fila_csv, "columna": base, "codigo": "E200",
                            "detalle": "obligatorio en la instancia y viene vacio", "corrige": "consultor"})
@@ -364,6 +389,7 @@ resultado = {
     "descartes_columna": descartes,
     "avisos": avisos,
     "filas_a_apartar_antes_de_enviar": apartar,
+    "filas_rechazadas_0based": [n - 2 for n in apartar],
     "xmlids_por_resolver_antes_de_enviar": por_resolver,
     "obligatorios_del_modelo": obligatorios,
 }
@@ -374,7 +400,7 @@ Salida (todo lo que necesitas para el paso siguiente, sin volver a abrir el arch
 
 ```json
 {"modelo": "product.template", "fields": ["id", "name", "categ_id/id", "type", "...", "is_storable"],
- "data": [["ecominera.product_tmpl_diesel", "Diesel", "ecominera.product_category_combustible",
+ "data": [["adv_acme.product_tmpl_diesel", "Diesel", "adv_acme.product_category_combustible",
            "consu", "uom.product_uom_litre", "1100.00", "950.00", "lot",
            "account.1_ITAX_19", "account.1_OTAX_19", "1"]],
  "filas": 5, "remapeos": [{"de": "type=product", "a": "type=consu + is_storable", "motivo": "..."}],
@@ -426,7 +452,7 @@ else:
 print(json.dumps({"accion": accion, "filas_rechazadas_0based": sorted(filas_malas),
             "filas_csv": [r + 2 for r in sorted(filas_malas)],
             "columna_a_descartar": columna_a_descartar,
-            "rechazos_por_columna": por_columna})
+            "rechazos_por_columna": por_columna}))
 ```
 
 La distincion que hace este script es la que importa: **si todas las filas rechazan la misma columna no

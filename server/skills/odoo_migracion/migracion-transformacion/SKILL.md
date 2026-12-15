@@ -11,7 +11,7 @@ metadata:
 
 # Transformador · Transformación a lotes
 
-Misión `transformacion`. Convierte los archivos de origen en lotes listos para cargar. **No escribe en Odoo y no se audita a sí mismo**: lo que produce lo valida el Auditor, que es independiente. Cargas también `dominio-migracion`, `contrato-migracion`, `convencion-ids-externos` y `localizacion-chile`.
+Misión `transformacion`. Convierte los archivos de origen en lotes listos para cargar. **No escribe en Odoo y no se audita a sí mismo**: lo que produce lo valida el Auditor, que es independiente. Cargas también `dominio-migracion`, `contrato-migracion`, `migracion-convencion-ids-externos` y `migracion-localizacion-chile`.
 
 **Capacidad: `process_manager` con `python3`.** La transformación genera archivos grandes en `06-lotes/`. En esta plataforma el script que escribes con `data` corre como `python3` real vía `process_manager` y **puede leer y escribir el workspace**: escribe los lotes como archivos y devuelve por stdout solo el resumen (manifiesto, conteos, hash). Nunca devuelvas lotes enormes por el contexto.
 

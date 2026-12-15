@@ -1,5 +1,5 @@
 ---
-name: convencion-ids-externos
+name: migracion-convencion-ids-externos
 description: "Convención de IDs externos (xmlid) que hace idempotente toda la carga a Odoo: formato, clave natural, cabeceras nativas del importador y referencias entre archivos."
 allowed-tools: odoo_jsonrpc
 metadata:
@@ -24,7 +24,7 @@ base y no hay vuelta atrás salvo restaurar.
 
 | Parte | Regla | Ejemplo |
 |---|---|---|
-| `prefijo_proyecto` | Fijo por proyecto, declarado en `proyecto.yaml` como `prefijo_xmlid`. Nunca `base`, nunca el nombre de un módulo de Odoo. | `adv_acme` |
+| `prefijo_proyecto` | Fijo por proyecto, declarado en `03-diseno/estrategia.yaml` como `prefijo_xmlid`. Nunca `base`, nunca el nombre de un módulo de Odoo. | `adv_acme` |
 | `objeto_corto` | Abreviatura estable del modelo (tabla abajo). | `partner` |
 | `clave_natural` | Dato **inmutable** del registro, normalizado. NO un contador. | `761234567` |
 

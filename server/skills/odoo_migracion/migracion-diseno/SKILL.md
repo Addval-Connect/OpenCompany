@@ -11,7 +11,7 @@ metadata:
 
 # Analista · Diseño del mapeo
 
-Misiones `diseno` y `cerrar P3`. Aquí se decide cómo se traduce el origen a Odoo. Cargas también `dominio-migracion`, `contrato-migracion` y `convencion-ids-externos`. Las decisiones de diseño son deterministas: salen del perfil de la fuente, de la introspección y de las respuestas del consultor; **nunca de JEV**.
+Misiones `diseno` y `cerrar P3`. Aquí se decide cómo se traduce el origen a Odoo. Cargas también `dominio-migracion`, `contrato-migracion` y `migracion-convencion-ids-externos`. Las decisiones de diseño son deterministas: salen del perfil de la fuente, de la introspección y de las respuestas del consultor; **nunca de JEV**.
 
 ## Misión `diseno`
 
@@ -26,7 +26,7 @@ Misiones `diseno` y `cerrar P3`. Aquí se decide cómo se traduce el origen a Od
 1. **Relee** P2 respondido, el perfil, el control y la introspección.
 2. **`03-diseno/estrategia.yaml`** (esquema en el contrato): prefijo de xmlid, entorno, fecha de corte, profundidad, tolerancia de cuadratura, alcance y diarios de migración, todo con su origen en una respuesta de P2.
 3. **`03-diseno/mapeo.yaml`**: por cada archivo de origen, columna de origen → campo de Odoo, con la transformación (formato de fecha, separadores numéricos, regla de signo cuando el monto viene con signo, redondeo, valor por defecto). Todo campo de destino se confirma con `fields_get` o queda `[VERIFICAR]`.
-4. **Estrategia de xmlid.** El de un asiento sale de su clave natural del origen: `<prefijo>.move_<sistema>_<tipo>_<numero>_<ejercicio>`; el de cada línea, del número de línea dentro del asiento: `<xmlid_del_asiento>_l<NN>`. **Nunca de la posición en el archivo** (`convencion-ids-externos`). Si el origen no trae número de línea estable, se deriva de forma determinista de campos que definen la línea (cuenta, tercero, monto, vencimiento) con un índice para líneas idénticas; una colisión irresoluble es una definición.
+4. **Estrategia de xmlid.** El de un asiento sale de su clave natural del origen: `<prefijo>.move_<sistema>_<tipo>_<numero>_<ejercicio>`; el de cada línea, del número de línea dentro del asiento: `<xmlid_del_asiento>_l<NN>`. **Nunca de la posición en el archivo** (`migracion-convencion-ids-externos`). Si el origen no trae número de línea estable, se deriva de forma determinista de campos que definen la línea (cuenta, tercero, monto, vencimiento) con un índice para líneas idénticas; una colisión irresoluble es una definición.
 5. **Nombre y referencia del asiento.** Decide cómo el número de origen llega a Odoo sin consumir secuencias (`[VERIFICAR]` con una fila de prueba en staging), y conserva siempre el número y el tipo de comprobante de origen en un campo de referencia.
 6. **Diarios de migración.** Define sus propiedades: sin formato de documento electrónico, sin exigir tipo de documento, secuencia propia, tipo adecuado `[VERIFICAR en la introspección]`. Si no existen, los crea CARGA en la fase `preparacion` con aprobación (P3).
 7. **Estrategia de carga.** Fases: `preparacion` → `apertura` → `partidas_abiertas` → `historicos` (por período) → `conciliaciones`. Lotes por período; **un asiento nunca se parte entre dos lotes**. Cada lote se carga en **borrador**, se verifica y recién entonces se publica.
@@ -44,7 +44,7 @@ Misiones `diseno` y `cerrar P3`. Aquí se decide cómo se traduce el origen a Od
 ## Misión `cerrar P3`
 
 1. Relee tus archivos antes de escribir.
-2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. Nunca escribas una respuesta que nadie dio.
+2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. Nunca escribas una respuesta que nadie dio. (La transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append — excepción definida en `contrato-migracion`; aquí solo lees el resultado.)
 3. Verifica que `05-validados/` trae las cinco tablas del consultor; si falta una o cambió su formato, es una definición abierta.
 4. Actualiza el diseño solo en lo que la respuesta cambia, e incrementa `version`.
 5. **Si una respuesta cambia el esquema de xmlid de los asientos, todo lo derivado queda vencido** (lotes, plan de conciliaciones, manifiesto): lo dices en `alertas` para que el Coordinador re-delegue `transformacion`. Nunca se parcha un lote.

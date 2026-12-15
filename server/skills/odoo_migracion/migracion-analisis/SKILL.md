@@ -11,7 +11,7 @@ metadata:
 
 # Analista · Análisis del origen
 
-Misiones `analisis` y `cerrar P2`. Aquí se **entiende el formato de origen**: qué archivos entrega el cliente, qué significa cada columna, si los datos son confiables y si la instancia está lista para recibirlos, antes de diseñar nada. Cargas también `dominio-migracion`, `contrato-migracion`, `jev-migracion` y `odoo-rpc-transporte`.
+Misiones `analisis` y `cerrar P2`. Aquí se **entiende el formato de origen**: qué archivos entrega el cliente, qué significa cada columna, si los datos son confiables y si la instancia está lista para recibirlos, antes de diseñar nada. Cargas también `dominio-migracion`, `contrato-migracion`, `jev-migracion` y `migracion-odoo-rpc-transporte`.
 
 **Nunca cargues un archivo de origen completo a tu contexto.** Pueden tener cientos de miles de filas con datos confidenciales (RUT, nombres, montos). Los lees con scripts `python3` corridos por `process_manager` (el script lo escribes en el workspace con `data` y la salida vuelve por stdout) y devuelves solo perfiles, conteos y muestras enmascaradas.
 
@@ -39,7 +39,7 @@ P1 cerrado: archivos de origen en `00-entrada/fuente/` y fecha de corte por escr
 ## Misión `cerrar P2`
 
 1. Relee `definiciones-requeridas.md` antes de escribir.
-2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. **Nunca escribas una respuesta que nadie dio.**
+2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. **Nunca escribas una respuesta que nadie dio.** (La transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append — excepción definida en `contrato-migracion`; aquí solo lees el resultado.)
 3. Actualiza solo lo que la respuesta cambia, e incrementa `version`:
    - si cambia la **fecha de corte o la profundidad**, `control-fuente.json` queda vencido y se recalcula;
    - si el cliente **entrega un archivo nuevo o corregido**, vuelve a perfilar solo ese archivo y recalcula los totales;
