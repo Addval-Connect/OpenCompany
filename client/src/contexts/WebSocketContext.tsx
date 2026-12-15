@@ -524,7 +524,7 @@ interface WebSocketContextValue {
   getAiModels: (provider: string, apiKey: string) => Promise<string[]>;
 
   // API Key Operations
-  validateApiKey: (provider: string, apiKey: string) => Promise<{ valid: boolean; message?: string; models?: string[] }>;
+  validateApiKey: (provider: string, apiKey: string, extra?: Record<string, string>) => Promise<{ valid: boolean; message?: string; models?: string[] }>;
   getStoredApiKey: (provider: string) => Promise<{ hasKey: boolean; apiKey?: string; models?: string[] }>;
   saveApiKey: (provider: string, apiKey: string, models?: string[]) => Promise<boolean>;
   deleteApiKey: (provider: string) => Promise<boolean>;
@@ -3150,12 +3150,18 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const validateApiKeyAsync = useCallback(async (
     provider: string,
-    apiKey: string
+    apiKey: string,
+    extra?: Record<string, string>
   ): Promise<{ valid: boolean; message?: string; models?: string[] }> => {
     try {
       const response = await sendRequest<any>('validate_api_key', {
         provider,
-        api_key: apiKey
+        api_key: apiKey,
+        // Secondary fields (e.g. blueflow_api_url) ride along so the
+        // provider's Credential.validate sees the whole form — the
+        // generic panel saves them through separate rows, and a
+        // validate that ignores them probes the default URL instead.
+        ...(extra ?? {})
       }, CREDENTIAL_PROBE_REQUEST_TIMEOUT);
       // Backend returns one of:
       //   { success: true,  valid: true,  models }         — key is good

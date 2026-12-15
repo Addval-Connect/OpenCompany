@@ -20,7 +20,7 @@ import httpx
 import pytest
 import respx
 
-from tests.nodes._mocks import patched_container
+from tests.nodes._mocks import patched_broadcaster, patched_container
 
 pytestmark = pytest.mark.node_contract
 
@@ -282,3 +282,84 @@ class TestBlueflowTool:
 
         harness.assert_envelope(result, success=False)
         assert "record_id y node_id son requeridos" in result["error"]
+
+
+# ============================================================================
+# BlueflowCredential — the save path behind the credentials modal
+# ============================================================================
+
+
+class TestBlueflowCredentialValidate:
+    """``handle_validate_api_key`` dispatches here with the raw request
+    dict — and the generic panel sends ONLY the key, never the secondary
+    ``blueflow_api_url`` field (it saves through its own row). The URL
+    resolution must therefore fall back to the STORED value before the
+    localhost default, or every validate from a server where Blueflow is
+    not on localhost:3000 fails the probe and nothing is saved.
+    """
+
+    @respx.mock
+    async def test_validate_falls_back_to_the_stored_url(self):
+        from nodes.blueflow.blueflow_action import BlueflowCredential
+
+        route = respx.get("http://stored-host/api/v1/processes").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+
+        with patched_container(
+            auth_api_keys={"blueflow": "bf-key", "blueflow_api_url": "http://stored-host"}
+        ), patched_broadcaster():
+            # Import inside the patch so `container` is the mock validate
+            # resolves against — the real singleton would be captured otherwise.
+            from core.container import container
+
+            result = await BlueflowCredential.validate({"api_key": "bf-key"})
+
+        assert result["valid"] is True
+        assert route.called
+        assert route.calls.last.request.headers["authorization"] == "Bearer bf-key"
+        # Both rows persisted: the key and the URL that made it work.
+        store = container.auth_service.return_value.store_api_key
+        providers = [c.kwargs.get("provider") for c in store.await_args_list]
+        assert providers == ["blueflow", "blueflow_api_url"]
+
+    @respx.mock
+    async def test_request_url_wins_over_the_stored_one(self):
+        from nodes.blueflow.blueflow_action import BlueflowCredential
+
+        route = respx.get("http://request-host/api/v1/processes").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+
+        with patched_container(
+            auth_api_keys={"blueflow": "bf-key", "blueflow_api_url": "http://stored-host"}
+        ), patched_broadcaster():
+            result = await BlueflowCredential.validate(
+                {"api_key": "bf-key", "blueflow_api_url": "http://request-host"}
+            )
+
+        assert result["valid"] is True
+        assert route.called
+
+    @respx.mock
+    async def test_default_localhost_when_nothing_is_stored(self):
+        from nodes.blueflow.blueflow_action import BlueflowCredential
+
+        route = respx.get("http://localhost:3000/api/v1/processes").mock(
+            return_value=httpx.Response(200, json=[])
+        )
+
+        with patched_container(auth_api_keys={"blueflow": "bf-key"}), patched_broadcaster():
+            result = await BlueflowCredential.validate({"api_key": "bf-key"})
+
+        assert result["valid"] is True
+        assert route.called
+
+    async def test_missing_key_fast_fails_without_probe(self):
+        from nodes.blueflow.blueflow_action import BlueflowCredential
+
+        with patched_container(auth_api_keys={}), patched_broadcaster():
+            result = await BlueflowCredential.validate({})
+
+        assert result["success"] is False
+        assert "api_key required" in result["error"]
