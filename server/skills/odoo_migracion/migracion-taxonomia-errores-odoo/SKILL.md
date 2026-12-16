@@ -40,7 +40,7 @@ Los errores llegan todos con la misma forma (ver `migracion-odoo-rpc-transporte`
 
 | El mensaje dice | Es | Acción |
 |---|---|---|
-| `No matching record found for external id …` | `E300` | ¿Lo produce otro archivo del plan? → difiere. Si no, ver `bucle-de-correccion` |
+| `No matching record found for external id …` | `E300` | ¿Lo produce otro archivo del plan? → difiere. Si no, ver `bucle-de-correccion-migracion` |
 | …lo mismo, pero el valor **no tiene forma de xmlid** (`CPO/Stock`) | tu error | Cabecera con `/id` de más: quítale el `/id` y Odoo lo busca por nombre |
 | `Invalid field 'X' in 'Y'` / `Invalid field Y.X in condition (...)` | `E110` | `fields_get`, corrige y reintenta una vez |
 | Cabecera desconocida que `fields_get` tampoco explica | `E100` | Defecto de plantilla |
@@ -48,7 +48,7 @@ Los errores llegan todos con la misma forma (ver `migracion-odoo-rpc-transporte`
 | `Object … doesn't exist` / un campo que solo trae un módulo | `E510` | Verifica el módulo; no lo instales |
 | `The method '…' cannot be called remotely` | `E520` | No hay reintento |
 | `duplicate key … "ir_model_data_module_name_uniq_index"` | tu error | Usaste `create` donde va `load` |
-| `already exists` / `duplicate key` en otro unique | `E400` o recarga | Ver `bucle-de-correccion` |
+| `already exists` / `duplicate key` en otro unique | `E400` o recarga | Ver `bucle-de-correccion-migracion` |
 | Texto de un `_constraint` o de un `ValidationError` | `E400` | Regla de negocio |
 | `Access Denied` / `not allowed to` | `E500` | Permisos del usuario de integración: detén |
 | Timeout, 502/503, conexión cerrada | `E500` | Verifica antes de reintentar |

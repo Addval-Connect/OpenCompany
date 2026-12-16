@@ -11,7 +11,7 @@ metadata:
 
 # Odoo RPC: transporte y `load()`
 
-Cómo se habla con Odoo desde `odoo_jsonrpc`. Lo cargan el Analista, el Transformador y el Auditor (escritura prohibida por regla del flujo, sin candado de permisos — ver `migracion-entornos-y-seguridad`) y CARGA (consultas más escritura en su etapa). La taxonomía de errores está en `migracion-taxonomia-errores-odoo`, el bucle de corrección en `bucle-de-correccion` y las reglas de entorno en `migracion-entornos-y-seguridad`.
+Cómo se habla con Odoo desde `odoo_jsonrpc`. Lo cargan el Analista, el Transformador y el Auditor (escritura prohibida por regla del flujo, sin candado de permisos — ver `migracion-entornos-y-seguridad`) y CARGA (consultas más escritura en su etapa). La taxonomía de errores está en `migracion-taxonomia-errores-odoo`, el bucle de corrección en `bucle-de-correccion-migracion` y las reglas de entorno en `migracion-entornos-y-seguridad`.
 
 ## Qué puede cada rol
 

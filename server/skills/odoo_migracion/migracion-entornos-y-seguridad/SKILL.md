@@ -23,7 +23,7 @@ Reglas de credenciales, entornos y producción. Las aplica CARGA al escribir; el
 
 ## Entornos
 
-Ramas de Odoo.sh: `production`, `staging`, `development`. El entorno objetivo está en `03-diseno/estrategia.yaml` (`entorno_objetivo`, `base_datos`, `rama`).
+Ramas de Odoo.sh: `production`, `staging`, `development`. El entorno objetivo lo fija `estado.json → entorno` (`base`, `rama`, `produccion_habilitada`) — la autoridad del contrato; `03-diseno/estrategia.yaml` (`entorno_objetivo`, `base_datos`, `rama`) es la intención de diseño y puede diferir del despliegue real.
 
 - **QA y ensayos de carga van contra `staging`, jamás contra producción.** El QA crea documentos reales (órdenes, entregas, facturas, movimientos contables). Staging está neutralizado (correo saliente, crons y pagos deshabilitados), y eso es exactamente lo que lo hace seguro de repetir.
 - Si `entorno_objetivo` es `production`, **no ejecutes el QA**: repórtalo como no ejecutado y por qué.

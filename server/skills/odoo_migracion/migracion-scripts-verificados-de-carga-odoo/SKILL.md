@@ -92,7 +92,7 @@ el modulo: los crea la **plantilla contable** al aplicarse, con xmlid `account.<
 Por eso el script decide por el **modelo relacionado del campo** (`relation` de `fields_get`), no por el
 prefijo del valor: si apunta a uno de los modelos de `GENERADOS_POR_PLANTILLA` y el valor es `l10n_*`,
 sale en `xmlids_por_resolver_antes_de_enviar` con el modelo destino. **Resuelvelo por dominio antes de
-llamar a `load`** (procedimiento en `localización-chile` → el caso del xmlid `l10n_*`), y anota el resultado en `xmlids_resueltos` para que la proxima corrida lo sustituya sola.
+llamar a `load`** (procedimiento en `migracion-localizacion-chile` → el caso del xmlid `l10n_*`), y anota el resultado en `xmlids_resueltos` para que la proxima corrida lo sustituya sola.
 
 ```python
 # =========== PARAMETROS: las 4 lineas que cambias por archivo ===========
@@ -410,7 +410,7 @@ Salida (todo lo que necesitas para el paso siguiente, sin volver a abrir el arch
  "obligatorios_del_modelo": ["name", "type", "uom_id", "tracking"]}
 ```
 
-`fields` y `data` van tal cual a `odoo_jsonrpc` con `method="load"`. **No los edites en el prompt**: si
+`fields` y `values` van tal cual a `odoo_jsonrpc` con `method="load"` (el `data` que produce el script es el `values` del nodo — las filas viajan en `values`, no en `data`). **No los edites en el prompt**: si
 algo esta mal, esta mal en `capacidades-instancia.json` o en el `campos-<modelo>.json`, y ahi se
 corrige — asi la correccion sirve para la proxima corrida y no solo para esta.
 

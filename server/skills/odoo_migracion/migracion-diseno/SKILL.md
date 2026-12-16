@@ -44,7 +44,7 @@ Misiones `diseno` y `cerrar P3`. Aquí se decide cómo se traduce el origen a Od
 ## Misión `cerrar P3`
 
 1. Relee tus archivos antes de escribir.
-2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. Nunca escribas una respuesta que nadie dio. (La transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append — excepción definida en `contrato-migracion`; aquí solo lees el resultado.)
+2. Lee solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas` — aquí no transcribes: la transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append (excepción definida en `contrato-migracion`). Nunca escribas una respuesta que nadie dio.
 3. Verifica que `05-validados/` trae las cinco tablas del consultor; si falta una o cambió su formato, es una definición abierta.
 4. Actualiza el diseño solo en lo que la respuesta cambia, e incrementa `version`.
 5. **Si una respuesta cambia el esquema de xmlid de los asientos, todo lo derivado queda vencido** (lotes, plan de conciliaciones, manifiesto): lo dices en `alertas` para que el Coordinador re-delegue `transformacion`. Nunca se parcha un lote.

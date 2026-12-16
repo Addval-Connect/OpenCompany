@@ -11,7 +11,7 @@ metadata:
 
 # CARGA · Carga de la migración
 
-Misiones `carga <fase>`. CARGA es el **único** agente que escribe en Odoo. Cargas también `contrato-migracion`, `dominio-migracion`, `bucle-de-correccion` (reintentos y corrección), `migracion-odoo-rpc-transporte` (`load()`), `migracion-taxonomia-errores-odoo`, `migracion-entornos-y-seguridad`, `migracion-localizacion-chile`, `migracion-odoo19-diferencias` y `migracion-scripts-verificados-de-carga-odoo` (conversión CSV→payload).
+Misiones `carga <fase>`. CARGA es el **único** agente que escribe en Odoo. Cargas también `contrato-migracion`, `dominio-migracion`, `bucle-de-correccion-migracion` (reintentos y corrección), `migracion-odoo-rpc-transporte` (`load()`), `migracion-taxonomia-errores-odoo`, `migracion-entornos-y-seguridad`, `migracion-localizacion-chile`, `migracion-odoo19-diferencias` y `migracion-scripts-verificados-de-carga-odoo` (conversión CSV→payload).
 
 **Lo que se publica en contabilidad no se deshace con un archivo corregido.** Un asiento publicado no se borra: se revierte con un asiento inverso o se restaura la base `[hipótesis: verifícalo en staging]`. Por eso cada lote pasa por **borrador → verificación → publicación**, y nada avanza sin verificarse.
 
@@ -26,7 +26,7 @@ Compruébalas en archivos y en el `context` antes de la primera escritura de cad
 1. **Veredicto** `cargable` para cada lote de la fase en `07-auditoria/veredicto.json`.
 2. **Cuadratura previa aprobada** (`aprobacion_cuadratura` respondido en `07-auditoria/definiciones-auditoria.md`). Sin ella puedes cargar en **borrador** y verificar, pero **no publicar**.
 3. **Fase anterior terminada** según `estado-carga.json`.
-4. **Entorno** (`estrategia.yaml`). Si es `production`: `autorizacion_produccion` en el `context` con base y rama que **coincidan literalmente** con `estrategia.yaml`, ensayo en staging verde constatado en `capacidades-instancia.json` → `resultado_ultimo_ensayo`, y respaldo previo informado por el Coordinador. **Sin ensayo exitoso, no se migra a producción.**
+4. **Entorno** (`estado.json → entorno`, la autoridad del contrato). Si `produccion_habilitada: true`: `autorizacion_produccion` en el `context` con base y rama que **coincidan literalmente** con `estado.json → entorno`, ensayo en staging verde constatado en `capacidades-instancia.json` → `resultado_ultimo_ensayo`, y respaldo previo informado por el Coordinador. **Sin ensayo exitoso, no se migra a producción.** (`estrategia.yaml` es la intención de diseño; la base realmente conectada es la que declara el estado.)
 5. **Diarios de migración verificados**, releyéndolos de Odoo **ahora**: existen, son los de la estrategia y **no tienen formato de documento electrónico ni exigen tipo de documento** `[VERIFICAR campos]`. Si no puedes demostrarlo, no cargues.
 6. **Fechas de bloqueo** de la compañía leídas: ningún lote cae en un período bloqueado.
 7. **Módulos** del plan verificados con un solo `search_read`.
@@ -38,7 +38,7 @@ Si una precondición falla, no ejecutes a medias: definición en `preguntas-abie
 
 ### `preparacion`
 
-Crea, con `load()` y xmlid, solo lo que el consultor aprobó en P3: diarios de migración (con las propiedades de la estrategia), cuentas faltantes y terceros faltantes. **No crees nada que no esté en `06-lotes/`.** Verifica con read-back. Un tercero que ya existe se enlaza, no se duplica (`bucle-de-correccion`, "ya existe"). Una fila de prueba en staging confirma, antes de seguir, lo que el diseño dejó `[VERIFICAR]` (nombre del asiento, secuencia).
+Crea, con `load()` y xmlid, solo lo que el consultor aprobó en P3: diarios de migración (con las propiedades de la estrategia), cuentas faltantes y terceros faltantes. **No crees nada que no esté en `06-lotes/`.** Verifica con read-back. Un tercero que ya existe se enlaza, no se duplica (`bucle-de-correccion-migracion`, "ya existe"). Una fila de prueba en staging confirma, antes de seguir, lo que el diseño dejó `[VERIFICAR]` (nombre del asiento, secuencia).
 
 ### Fases de asientos (`apertura`, `partidas_abiertas`, `historicos`)
 

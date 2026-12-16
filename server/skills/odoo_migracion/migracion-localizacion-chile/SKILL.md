@@ -27,7 +27,7 @@ Lo que cambia al implementar Odoo en Chile (`l10n_cl`). Lo cargan el Analista, e
 
 ## Tipo de contribuyente
 
-`[observado en proyecto]` El campo es `l10n_cl_sii_taxpayer_type` (no `l10n_cl_taxpayer_type`) y sus claves son strings `1` a `4`. No confundirlo con `res.partner.type` (`contact`, `invoice`, `delivery`, `other`): una columna `type` llena con `1` es una columna intoxicada (`bucle-de-correccion`).
+`[observado en proyecto]` El campo es `l10n_cl_sii_taxpayer_type` (no `l10n_cl_taxpayer_type`) y sus claves son strings `1` a `4`. No confundirlo con `res.partner.type` (`contact`, `invoice`, `delivery`, `other`): una columna `type` llena con `1` es una columna intoxicada (`bucle-de-correccion-migracion`).
 
 ## El paquete fiscal y sus xmlids
 

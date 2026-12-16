@@ -39,7 +39,7 @@ P1 cerrado: archivos de origen en `00-entrada/fuente/` y fecha de corte por escr
 ## Misión `cerrar P2`
 
 1. Relee `definiciones-requeridas.md` antes de escribir.
-2. Transcribe solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas`. **Nunca escribas una respuesta que nadie dio.** (La transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append — excepción definida en `contrato-migracion`; aquí solo lees el resultado.)
+2. Lee solo `respuesta`, `respondido_por` y `respondido_en` desde `context.respuestas` — aquí no transcribes: la transcripción es el trabajo del Coordinador, único autorizado a rellenar esas columnas en append (excepción definida en `contrato-migracion`). **Nunca escribas una respuesta que nadie dio.**
 3. Actualiza solo lo que la respuesta cambia, e incrementa `version`:
    - si cambia la **fecha de corte o la profundidad**, `control-fuente.json` queda vencido y se recalcula;
    - si el cliente **entrega un archivo nuevo o corregido**, vuelve a perfilar solo ese archivo y recalcula los totales;

@@ -82,7 +82,7 @@ Los números de carpeta son el orden del proceso, no una jerarquía.
 Este contrato distingue dos clases de regla, y las auditorías deben contarlas distinto:
 
 - **Con candado técnico en la plataforma** (se cumple por topología o configuración, no por obediencia): el aislamiento de JEV (el nodo `jev` está cableado solo al Coordinador y al Analista); el disparador de correo solo despierta con correos no leídos de la carpeta `Migración` y los marca leídos (`mark_as_read`, idempotencia física del disparador); el scoping de `mounts` en los nodos `dataSource`.
-- **Conductuales** (se cumplen por esta regla escrita; la plataforma no las impone): el alcance de métodos RPC de Odoo por agente (consultas para Analista, Transformador y Auditor; escritura solo en la etapa de CARGA); el modo append de `preguntas-abiertas.md` y de las columnas `respuesta:`; la integridad de los scripts verificados (se copian, no se reescriben); los destinatarios y el modo de envío del correo (`send`, sin `reply`/`reply_all`); la identidad del emisor del chat; la concurrencia de tareas; `body_type="html"`.
+- **Conductuales** (se cumplen por esta regla escrita; la plataforma no las impone): el alcance de métodos RPC de Odoo por agente (consultas para Analista, Transformador y Auditor; escritura solo en la etapa de CARGA); el modo append de `preguntas-abiertas.md` y de las columnas `respuesta:`; la integridad de los scripts verificados (se copian, no se reescriben); los destinatarios y el modo de envío del correo según `correo-consultor-migracion` (`send` para hilos nuevos; `reply` con `reply_all: true` para respuestas); la identidad del emisor del chat; la concurrencia de tareas; `body_type="html"`.
 
 Una regla conductual no es una regla débil: es la forma normal de este flujo. Lo que la plataforma no impone lo impone este contrato, y declarar la diferencia es lo que permite auditar honestamente qué está candado y qué no.
 
@@ -216,7 +216,7 @@ Sin el bloque, ninguna lógica de autorización de producción se activa.
  "autorizacion_produccion": null}
 ```
 
-`respuestas` aparece solo en misiones de cierre. `autorizacion_produccion` (`{base_datos, rama}`) lo agrega el Coordinador **solo** en misiones de carga cuando `entorno_objetivo` es `production`, tras verificar la respuesta del consultor.
+`respuestas` aparece solo en misiones de cierre. `autorizacion_produccion` (`{base_datos, rama}`) lo agrega el Coordinador **solo** en misiones de carga cuando `estado.json → entorno` declara `produccion_habilitada: true`, tras verificar la respuesta del consultor.
 
 ## Casos de borde
 

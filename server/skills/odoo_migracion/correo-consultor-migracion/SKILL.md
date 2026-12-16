@@ -128,7 +128,7 @@ Solo si `entorno_objetivo` es `production`.
 - **ACCIONES:** `<li>Confirma el nombre de la base de datos: <code>{{BASE_DATOS}}</code>.</li><li>Confirma la rama: <code>{{RAMA}}</code>.</li><li>Incluye la palabra <strong>autorizo</strong>.</li>`
 - **FIRMA:** `Coordinador de Migración`
 
-**Verificación (regla fija, sin JEV):** la respuesta es válida solo si viene de un remitente de `consultores_autorizados` y su texto contiene literalmente el `base_datos` y la `rama` de `estrategia.yaml` y la palabra "autorizo" **en forma afirmativa** — una negación ("no autorizo", "no está autorizado", "no se autoriza") NO es una autorización. "Sí, dale" tampoco vale. Si no cumple, pide los tres datos en el correo de respuesta. Si cumple, registra en `estado.json` → `autorizacion_produccion` (base, rama, `message_id` del correo entrante, fecha) y agrégala al `context` de las misiones de carga.
+**Verificación (regla fija, sin JEV):** la respuesta es válida solo si viene de un remitente de `consultores_autorizados` y su texto contiene literalmente el `base` y la `rama` de `estado.json → entorno` (la base realmente conectada — la autoridad del contrato; `estrategia.yaml` es intención de diseño) y la palabra "autorizo" **en forma afirmativa** — una negación ("no autorizo", "no está autorizado", "no se autoriza") NO es una autorización. "Sí, dale" tampoco vale. Si no cumple, pide los tres datos en el correo de respuesta. Si cumple, registra en `estado.json` → `autorizacion_produccion` (base, rama, `message_id` del correo entrante, fecha) y agrégala al `context` de las misiones de carga.
 
 ### Correo de respuesta
 
