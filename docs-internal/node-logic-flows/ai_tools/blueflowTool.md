@@ -71,11 +71,11 @@ human builds that panel.
 ```
 
 There is no structured error shape inside the payload: missing ids, HTTP
->= 400, credential and transport failures all raise `NodeUserError`.
+>= 400, credential and transport failures all raise `NodeUserError`
+(surfaced by the framework's standard error envelope).
 An unknown operation never reaches the node: the `operation` Literal in
 `BlueflowToolParams` rejects it at Pydantic validation (`ValidationError`)
 — the matrix's own unknown-op guard is defensive parity only.
-(surfaced by the framework's standard error envelope).
 
 ## Logic Flow
 
@@ -124,7 +124,9 @@ flowchart TD
   no `api_url`, so the value is always the stored `blueflow_api_url` extra
   field of the credential, else `http://localhost:3000`; `/api/v1` is
   appended.
-- **Failure paths**: unknown operation → `NodeUserError`; missing ids →
+- **Failure paths**: unknown operation → `ValidationError` (rejected at
+  Pydantic validation before `dispatch` runs; the matrix's own unknown-op
+  guard raises `NodeUserError` but is defensive parity only); missing ids →
   `NodeUserError` with the original phrasing (`record_id y node_id son
   requeridos`); HTTP >= 400 → `NodeUserError` with the code and the
   provider's `error`/`message`; any transport exception is wrapped as
