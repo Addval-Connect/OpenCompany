@@ -134,5 +134,6 @@ flowchart TD
   it (`comment_node`/`complete_node`/`reject_node`)
 - **Other nodes that consume this output**: `webhookResponse` (in
   `responseNode` mode, currently inert), any downstream node
-- **Architecture docs**: [docs-internal/node-logic-flows/workflow_triggers/webhookTrigger.md](./webhookTrigger.md)
-  (the cloned node), [webhookResponse.md](./webhookResponse.md)
+- **Clone of**: [`webhookTrigger`](./webhookTrigger.md) — same structure;
+  see [`webhookResponse.md`](./webhookResponse.md) for the inert response
+  mode

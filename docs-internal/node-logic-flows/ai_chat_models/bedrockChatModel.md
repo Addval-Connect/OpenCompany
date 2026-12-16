@@ -124,5 +124,6 @@ flowchart TD
   (advisor: a stronger model guiding the agent's reasoning)
 - **Other nodes that consume this output**: agents (`input-tools`), downstream
   nodes
-- **Architecture docs**: [cerebrasChatModel.md](./cerebrasChatModel.md) (same
-  family), [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)
+- **Sibling**: [`cerebrasChatModel`](./cerebrasChatModel.md) — same family,
+  different provider
+- **Architecture docs**: [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py)

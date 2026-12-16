@@ -75,7 +75,10 @@ flowchart TD
   `delete_webhook`/`test_webhook` need `webhook_id` — actionable
   `NodeUserError` before the call. `create_record` requires NO id params: it
   is a plain `POST /records` with `body` (`processId` travels inside `body`).
-  Unknown op → `NodeUserError`.
+  Unknown op → `ValidationError`: the `operation` `Literal` in
+  `BlueflowActionParams` rejects it at Pydantic validation, before the node
+  runs — the matrix's own unknown-op guard raises `NodeUserError` but is
+  defensive parity only.
 - **Base URL**: `params.api_url` wins; without it, the `blueflow_api_url`
   stored as an extra field of the credential; without both,
   `http://localhost:3000`.
@@ -113,12 +116,13 @@ flowchart TD
   contract (the examples live in the parameter description).
 - The output model declares `error`, but it is never set: dispatch-path
   failures raise `NodeUserError` instead (missing id, HTTP `>=400`,
-  transport exception), mirroring [`blueflowTool`](./blueflowTool.md).
-  Two failure classes live outside that path: `BlueflowCredential.resolve()`
-  runs before the `try`, so a missing key surfaces as `PermissionError`
-  (the framework's credential envelope), and invalid params (unknown
-  `operation`, bad types) never reach the node — Pydantic raises
-  `ValidationError` at params parsing.
+  transport exception) — the same dispatch-path contract as
+  [`blueflowTool`](./blueflowTool.md), which however wraps its credential
+  failure in `NodeUserError` because its `resolve()` runs inside the
+  `try`; here `resolve()` runs before it and `PermissionError` propagates
+  raw (the framework's credential envelope). A third failure class never
+  reaches the node: invalid params (unknown `operation`, bad types) are
+  rejected by Pydantic with `ValidationError`.
 - If the API does not return JSON, `data` is the raw response text.
 - **Wiring the pair**: `register_webhook` takes `{"url": "https://…",
   "events": [...]}` in `body`; point `url` at the backend's

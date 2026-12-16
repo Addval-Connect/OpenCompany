@@ -132,5 +132,6 @@ flowchart TD
 - **Skills using this as a tool**: agents with `input-tools`
 - **Other nodes that consume this output**: `documentParser` (takes the
   download's `file_path`)
-- **Architecture docs**: [docs-internal/node-logic-flows/telegram_social/telegramReceive.md](./telegramReceive.md),
-  [telegramGetAttachment.md](./telegramGetAttachment.md)
+- **Related nodes**: [`telegramReceive`](./telegramReceive.md) (metadata
+  delivery), [`telegramGetAttachment`](./telegramGetAttachment.md) (the
+  download node this tool exposes)

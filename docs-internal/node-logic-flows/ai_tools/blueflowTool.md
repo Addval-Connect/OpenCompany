@@ -1,5 +1,15 @@
 # Blueflow — Tool de Agente (`blueflowTool`)
 
+> **Transitory — PR #91 owns this card.** This copy exists only so this
+> branch's `docs nodes --check` gate stays green until #91 merges; at merge
+> time it is deleted in favor of main's version. Do not review this copy —
+> it is known stale relative to #91's reviewed card: tests count (12 vs 11),
+> Parameters table width (5 vs 6 columns), `Required` column without the
+> `yes (...)` convention, `record_name` (API-side requirement, not
+> pre-validated), `output-tool` Shape, credential broadcast (lives in
+> `validate`, not `dispatch`), `httpx` (HTTP goes through the `Connection`
+> facade), Related section, and Spanish beyond the H1.
+
 | Field | Value |
 |------|-------|
 | **Category** | ai_tools (group `tool`/`ai`) |

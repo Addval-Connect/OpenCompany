@@ -86,8 +86,8 @@ flowchart TD
   (there is no runtime fallback to a default provider).
 - **Retry**: exactly ONE polite retry on 429/529 (sleep 1s).
 - **Error paths**: timeout (30s) / HTTP / 401 / ≥400 with extracted detail →
-  all `NodeUserError` (visible failure, no infinite retries); a non-dict
-  `answers` payload → `NodeUserError`.
+  all `NodeUserError` (visible failure, no infinite retries); the
+  `answers` failure modes are listed under Malformed answers below.
 - **Malformed answers**: three distinct behaviors. `_flatten_answers`
   skips answer entries whose type is unknown (silently dropped) and
   omits entries that are not dicts; a falsy `answers` (`[]`, `""`, `0`,
@@ -141,5 +141,5 @@ flowchart TD
   [jev-decisiones-coordinador](../../../server/skills/odoo_impl/jev-decisiones-coordinador/SKILL.md)
 - **Other nodes that consume this output**: any downstream branching node /
   agents via `input-tools`
-- **Architecture docs**: [docs-internal/node-logic-flows/ai_agents/aiAgent.md](./aiAgent.md)
-  (contrast: JEV does not generate text)
+- **Contrast**: [`aiAgent`](./aiAgent.md) — the full agent, which generates
+  text; JEV does not

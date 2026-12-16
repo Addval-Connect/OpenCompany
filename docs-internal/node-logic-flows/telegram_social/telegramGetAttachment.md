@@ -5,7 +5,7 @@
 | **Category** | telegram_social |
 | **Backend handler** | [`server/nodes/telegram/telegram_get_attachment.py`](../../../server/nodes/telegram/telegram_get_attachment.py) — `TelegramGetAttachmentNode`; dispatched via `BaseNode.execute()` + the `@Operation("get_attachment")` method |
 | **Tests** | [`server/tests/nodes/test_telegram_social.py`](../../../server/tests/nodes/test_telegram_social.py) |
-| **Skill (if any)** | [`telegram-get-attachment-skill/SKILL.md`](../../../server/skills/social_agent/telegram-get-attachment-skill/SKILL.md) (`allowed-tools: telegram_get_attachment`). Note: the skill's token predates the resolver fix — the tool name actually resolved is `tool_telegram_get_attachment`, so the skill's declared token does not match the resolved name. (Outlook pattern: `msMailReceive` delivers metadata → `msMail.download_attachments` fetches bytes) |
+| **Skill (if any)** | [`telegram-get-attachment-skill/SKILL.md`](../../../server/skills/social_agent/telegram-get-attachment-skill/SKILL.md) (`allowed-tools: telegram_get_attachment`; token mismatch → Edge cases) |
 | **Dual-purpose tool** | yes — tool name `tool_telegram_get_attachment` (no `tool_name` is declared; the resolver falls back to `tool_<label>` since `__init_subclass__` only auto-derives names for `component_kind == "agent"`) |
 
 ## Purpose
@@ -13,7 +13,8 @@
 Downloads ONE Telegram file (by `file_id`) to the workflow workspace's
 `attachments/` folder. It exists as an explicit node because the receive
 trigger only carries the file metadata (`media.file_id`) — the bytes must be
-fetched from the Bot API — and the deployed path (`WorkflowControlWorkflow`)
+fetched from the Bot API (Outlook pattern: `msMailReceive` delivers metadata
+→ `msMail.download_attachments` fetches bytes) — and the deployed path (`WorkflowControlWorkflow`)
 pre-executes the trigger with the raw event without going through
 `NodeExecutor.execute`: an auto-download inside the trigger would be dead code
 there. A downstream node always runs with full `NodeContext` (workspace
@@ -104,6 +105,10 @@ flowchart TD
 
 ## Edge cases & known limits
 
+- **Skill token mismatch**: the skill declares `allowed-tools:
+  telegram_get_attachment`, but the tool name actually resolved is
+  `tool_telegram_get_attachment` (the skill's token predates the resolver
+  fix). Aligning the skill's declared token belongs to a code PR.
 - The file NEVER travels as bytes or base64 through the graph: the output is
   a persisted/broadcast/serializable path (bytes live in the workspace).
 - The node downloads ONE file per execution — an event with N media items

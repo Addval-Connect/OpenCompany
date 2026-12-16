@@ -135,5 +135,5 @@ flowchart TD
 
 - **Skills using this as a tool**: [`server/skills/productivity_agent/ms-todo-skill/SKILL.md`](../../../server/skills/productivity_agent/ms-todo-skill/SKILL.md)
 - **Other nodes that consume this output**: agents via `input-tools`
-- **Architecture docs**: [docs-internal/node-logic-flows/microsoft/msMail.md](./msMail.md)
-  (operation-matrix pattern)
+- **Sibling pattern**: [`msMail`](./msMail.md) — same operation-matrix
+  pattern
