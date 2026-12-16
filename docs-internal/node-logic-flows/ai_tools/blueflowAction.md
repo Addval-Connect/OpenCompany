@@ -96,7 +96,8 @@ flowchart TD
 - **Database writes**: on Blue Process (create/complete/reject/comment/
   webhooks) — the node is the WRITE path of the Blue Process flow
 - **Broadcasts**: standard executor ones; credential status via
-  `update_api_key_status`
+  `update_api_key_status` — emitted in `BlueflowCredential.validate`, not
+  in the node's `dispatch`
 - **External API calls**: `/api/v1/processes|records|webhooks` with
   `Authorization: Bearer`
 - **File I/O**: none
@@ -136,4 +137,3 @@ flowchart TD
   goes through [`blueflowTool`](./blueflowTool.md)
 - **Other nodes that consume this output**: [`blueflowReceive`](../workflow_triggers/blueflowReceive.md)
   (the receiving side of the webhooks registered here)
-- **Architecture docs**: [docs-internal/node-logic-flows/workflow_triggers/blueflowReceive.md](../workflow_triggers/blueflowReceive.md)

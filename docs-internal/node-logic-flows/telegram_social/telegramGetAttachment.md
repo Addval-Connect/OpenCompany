@@ -124,5 +124,3 @@ flowchart TD
   a `telegramReceive`)
 - **Other nodes that consume this output**: `documentParser` (takes
   `file_path`/`input_dir` directly)
-- **Architecture docs**: [docs-internal/node-logic-flows/telegram_social/telegramReceive.md](./telegramReceive.md)
-  (delivers `media.file_id`)

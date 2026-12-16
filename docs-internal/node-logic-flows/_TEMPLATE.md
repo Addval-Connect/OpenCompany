@@ -100,4 +100,5 @@ flowchart TD
 - **Skills using this as a tool**: <links to SKILL.md files>
 - **Other nodes that consume this output**: <if there is a typical downstream node>
 - **Architecture docs**: <relevant docs-internal/*.md links only — sibling
-  cards go in this Related section; the docs index gets a `Docs index` line>
+  cards go in this Related section; when a card points at the docs index,
+  label it `Docs index`. Scope: new/changed cards>
