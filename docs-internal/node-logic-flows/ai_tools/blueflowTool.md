@@ -39,7 +39,7 @@ always visible. Ids and texts are plain strings defaulting to `""`.
 | `record_id` | string | `""` | yes (`get_record`, `get_record_nodes`, node ops) | - | Target record |
 | `node_id` | string | `""` | yes (`complete_node`, `reject_node`, `comment_node`) | - | Record stage |
 | `webhook_id` | string | `""` | yes (`delete_webhook`, `test_webhook`) | - | Target webhook |
-| `record_name` | string | `""` | yes (`create_record`) | - | Human name for the new record |
+| `record_name` | string | `""` | API-side (`create_record`) | - | Human name for the new record: the v1 API rejects a blank `name` with 400; `_build_body` only checks `process_id` |
 | `start_date` | string | `""` | no (`create_record`) | - | ISO `yyyy-mm-dd`; defaults to today when blank |
 | `comment` | string | `""` | yes (`reject_node`, `comment_node`); optional (`complete_node`) | - | Evidence, verdict or rejection reason |
 | `webhook_url` | string | `""` | yes (`register_webhook`) | - | Callback URL to register |
@@ -57,7 +57,7 @@ human builds that panel.
 | Handle | Shape | Description |
 |--------|-------|-------------|
 | `output-main` | object | One shape for all 13 operations, wrapped in the standard executor envelope |
-| `output-tool` | tool | Added by the backend for `usable_as_tool` nodes: registers the node in an agent's `input-tools` as `blueflow_tool` |
+| `output-tool` | object | Tool result returned to the LLM — the `BlueflowToolOutput` payload (`operation`, `ok`, `status_code`, `data`); the handle itself registers the node in an agent's `input-tools` as `blueflow_tool` |
 
 ### Output payload (TypeScript shape)
 
