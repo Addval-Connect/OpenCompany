@@ -111,9 +111,14 @@ flowchart TD
 
 - `body` travels as-is — the model must respect each endpoint's v1
   contract (the examples live in the parameter description).
-- The output model declares `error`, but it is never set: any failure
-  raises `NodeUserError` instead (`>=400`, missing id, transport
-  exception), mirroring [`blueflowTool`](./blueflowTool.md).
+- The output model declares `error`, but it is never set: dispatch-path
+  failures raise `NodeUserError` instead (missing id, HTTP `>=400`,
+  transport exception), mirroring [`blueflowTool`](./blueflowTool.md).
+  Two failure classes live outside that path: `BlueflowCredential.resolve()`
+  runs before the `try`, so a missing key surfaces as `PermissionError`
+  (the framework's credential envelope), and invalid params (unknown
+  `operation`, bad types) never reach the node — Pydantic raises
+  `ValidationError` at params parsing.
 - If the API does not return JSON, `data` is the raw response text.
 - **Wiring the pair**: `register_webhook` takes `{"url": "https://…",
   "events": [...]}` in `body`; point `url` at the backend's

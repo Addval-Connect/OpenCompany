@@ -141,4 +141,4 @@ flowchart TD
   [`introspeccion-odoo-solo-lectura/SKILL.md`](../../../server/skills/odoo_impl/introspeccion-odoo-solo-lectura/SKILL.md)
 - **Other nodes that consume this output**: any agent with `output-tool` →
   `input-tools`
-- **Corpus index**: [docs-internal/node-logic-flows/README.md](../README.md)
+- **Architecture docs**: [docs-internal/node-logic-flows/README.md](../README.md)

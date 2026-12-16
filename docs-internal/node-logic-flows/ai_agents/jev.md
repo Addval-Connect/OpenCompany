@@ -92,11 +92,14 @@ flowchart TD
   skips answer entries whose type is unknown (silently dropped) and
   omits entries that are not dicts; a falsy `answers` (`[]`, `""`, `0`,
   `None`) becomes `{}` via `data.get("answers") or {}` — no raise; a
-  non-dict `answers` payload (or a non-dict entry) can raise
-  `ValidationError` when the raw `answers` is validated against
-  `JevOutput`. A response with malformed answers therefore succeeds with
-  incomplete `decisions`, but malformed entries are not guaranteed to be
-  silently dropped.
+  truthy non-dict `answers` payload is rejected before flattening with
+  `NodeUserError` ("TypeSafe returned a malformed answers payload."); and
+  a dict `answers` whose *entries* are not dicts raises `ValidationError`
+  at `JevOutput` construction (those same entries are omitted by
+  `_flatten_answers`). Dropping only affects incomplete entries of
+  otherwise well-shaped responses: the call succeeds with incomplete
+  `decisions`, but malformed entries are not guaranteed to be silently
+  dropped.
 - **Cost**: the `evaluate` op declares `cost={"service": "jev", "action":
   "system_one", "count": 1}` — declared metadata only; no executor consumes
   `OperationSpec.cost` today.

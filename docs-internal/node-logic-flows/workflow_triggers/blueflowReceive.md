@@ -129,6 +129,9 @@ flowchart TD
   webhooks this trigger listens to (`register_webhook` takes
   `{"url", "events"}` in `body`; point it at `/webhook/{namespace}/{path}` and
   match `path` + `filter`/`webhookName`)
+- **Agent-side tool**: [`blueflowTool`](../ai_tools/blueflowTool.md) — agents
+  that consume this trigger's payload act on the Blue Process records through
+  it (`comment_node`/`complete_node`/`reject_node`)
 - **Other nodes that consume this output**: `webhookResponse` (in
   `responseNode` mode, currently inert), any downstream node
 - **Architecture docs**: [docs-internal/node-logic-flows/workflow_triggers/webhookTrigger.md](./webhookTrigger.md)
