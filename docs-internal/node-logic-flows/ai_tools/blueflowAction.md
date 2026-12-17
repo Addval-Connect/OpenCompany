@@ -97,7 +97,7 @@ flowchart TD
   webhooks) — the node is the WRITE path of the Blue Process flow
 - **Broadcasts**: standard executor ones; credential status via
   `update_api_key_status` — emitted in `BlueflowCredential.validate`, not
-  in the node's `dispatch`
+  in the node's `@Operation("call")`
 - **External API calls**: `/api/v1/processes|records|webhooks` with
   `Authorization: Bearer`
 - **File I/O**: none

@@ -126,6 +126,6 @@ flowchart TD
   nodes
 - **Sibling**: [`cerebrasChatModel`](./cerebrasChatModel.md) — same family,
   different provider
-- **Sibling**: [`_base.py`](../../../server/nodes/model/_base.py) — the
-  chat-model base this node extends (family sibling:
-  [`cerebrasChatModel`](./cerebrasChatModel.md))
+- **Base class**: [`server/nodes/model/_base.py`](../../../server/nodes/model/_base.py) —
+  the chat-model base this node extends
+- **Architecture docs**: [Native LLM SDK](../../native_llm_sdk.md).

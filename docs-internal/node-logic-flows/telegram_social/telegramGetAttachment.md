@@ -124,3 +124,5 @@ flowchart TD
   a `telegramReceive`)
 - **Other nodes that consume this output**: `documentParser` (takes
   `file_path`/`input_dir` directly)
+- **Typical upstream node**: [`telegramReceive`](./telegramReceive.md) —
+  delivers the `media.file_id` this node downloads
