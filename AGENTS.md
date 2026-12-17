@@ -14,7 +14,7 @@ OpenCompany: React Flow canvas frontend + Python FastAPI backend where each work
 - **TypeScript gate**: `bun run --filter react-flow-client typecheck` from root. TypeScript 7 (native Go compiler) pinned in root `devDependencies`; `client/` keeps `typescript@^5` because of typescript-eslint's peer range — a `cli/tests/test_release_pipeline_config.py` locks this. `typecheck:tsc` (tsc 5.9) is only a triage second opinion.
 - Frontend tests + lint: `bun run test:frontend` / `bun run --filter react-flow-client lint`.
 - Backend: `cd server && uv run pytest tests/ -v` (uv-managed venv), or `bun run test:backend` from root; `bun run test:nodes` adds handler coverage.
-- CLI tests: `python -m pytest cli/tests/ -v` (needs `pytest pytest-asyncio pyyaml`).
+- CLI tests: `python -m pytest cli/tests/ -v` (needs `pytest pytest-asyncio pyyaml`); the same CI job also runs `python -m cli docs nodes --check`, which fails when a registered node lacks its logic-flow card.
 - Default pytest excludes `live`-marked tests (they hit real LLM APIs and cost money); opt in via `pytest -m live`. Single tests: `uv run pytest tests/test_x.py::test_y`. Plugin import sanity: `uv run pytest --collect-only` from `server/`.
 
 ## Gotchas
