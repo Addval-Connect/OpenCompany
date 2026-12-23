@@ -58,7 +58,8 @@
 
 - `uv run pytest tests/services/memory/ -q` → 39/39.
 - `ruff check` + `ruff format` → limpios.
-- Suite completa: (resultado en adenda al cerrar).
+- Suite completa: **4.167 passed, 2 skipped, 0 fallos** (7:32) sobre el
+  commit final (con la unión léxica de `recall()`).
 
 ## Para la daily (mañana)
 
