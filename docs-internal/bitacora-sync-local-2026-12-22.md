@@ -61,7 +61,8 @@
 
 - `uv lock` + `uv sync` OK (222 paquetes); `bun install` OK (1.151 paquetes).
 - `bun run --filter react-flow-client typecheck` → **exit 0**.
-- `uv run pytest tests/ -q` → (resultado en la adenda al cerrar).
+- `uv run pytest tests/ -q` → **4.216 passed, 8 skipped, 0 fallos** (7:42;
+  referencia orden-repo: 4.165/0 — crece con los PRs #86-#93 absorbidos).
 
 ## Hallazgos que escapan del plan (para la daily)
 
@@ -82,3 +83,22 @@
 5. **Plan del nodo memory disponible**: `~/.opencode/plan/plan-memoria-tags-2026-12-22.md`
    (hardening de `tags` en Simple Memory tras el incidente del 18-dic en EC2;
    PR pequeño desde `main`, puede correr ya, debe aterrizar antes del vuelco).
+
+## Adenda 2026-12-22 (cierre del plan 3)
+
+- Suite del worktree: **4.216 passed, 8 skipped, 0 fallos**. Plan 3 cerrado
+  (checkboxes marcados en `~/.opencode/plan/plan-3-sincronizacion-local.md`).
+- **Secuencia acordada hasta el vuelco a Postgres** (para comunicar):
+  1. Deploy + verificación de `main` en EC2 (planes 1-2; operación, no PR).
+  2. PR de memoria (Simple Memory: `tags` + `vector` blindados por
+     TypeDecorator + prohibición documentada del SQL directo contra
+     memoria) — **decisiones de las preguntas abiertas tomadas por la
+     operadora el 22-dic: ambas sí**; no requieren consulta a Daniel.
+  3. PR de Postgres (núcleo: 30 archivos, +3.171/−527 post-merge; PG +
+     Alembic + guardas Temporal). Bloqueo real: revisión/aprobación del
+     equipo (Daniel idealmente, cualquiera vale).
+  4. PRs chicos con el resto de la rama (skills, docs, introspect): no
+     bloquean el vuelco.
+  5. Carril B (provisionar PG gestionado, ensayos) → ventana de vuelco con
+     rollback ensayado. Post-vuelco: SQLite congelado como foto; FTS5 y
+     scripts operadores quedan en backlog sin urgencia.
