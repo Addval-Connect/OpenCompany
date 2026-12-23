@@ -27,6 +27,7 @@ from typing import Any, Awaitable, Callable, Iterable, Literal, Optional, Sequen
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Column, DateTime, JSON, Text, delete, func, or_, text
+from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel, select
 
 from core.logging import get_logger
@@ -38,6 +39,68 @@ EmbeddingFunction = Callable[[str], Awaitable[Sequence[float]] | Sequence[float]
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class TagsJSON(TypeDecorator):
+    """JSON column that tolerates out-of-band `tags` writes on load.
+
+    The tool API validates `tags` as list[str] (Pydantic), but operator
+    sessions have written plain text straight into this column via SQL
+    (incident 2026-12-18: JSONDecodeError killed list()/recall() for the
+    whole namespace). Loading now normalizes instead of crashing:
+
+    - ``NULL`` / ``''`` → ``[]``
+    - valid JSON list → normalized list[str]
+    - plain text (not JSON) → ``[stripped value]`` (same criterion as the
+      2026-12-18 manual repair) + ``logger.warning`` — observable, never
+      silent.
+
+    ``result_processor`` is overridden (instead of the usual
+    ``process_result_value``-only pattern) because both the stock JSON type
+    and the SQLite dialect json-deserialize *before* TypeDecorator's hook,
+    which would crash on plain-text rows before the tolerance runs. Taking
+    over the whole result pipeline hands us the raw DBAPI value; bind-side
+    serialization stays with the JSON impl.
+    """
+
+    impl = JSON
+    cache_ok = True
+
+    def result_processor(self, dialect: Any, coltype: Any) -> Any:
+        def process(value: Any) -> list[str]:
+            return self.process_result_value(value, dialect)
+
+        return process
+
+    def process_result_value(self, value: Any, dialect: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple)):
+            return _normalize_tags(value)
+        if isinstance(value, str):
+            if not value.strip():
+                return []
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError:
+                logger.warning(
+                    "agent_memory_items.tags stored as plain text, not JSON — normalizing to single-tag list (value=%r)",
+                    value,
+                )
+                return [value.strip()]
+            if isinstance(parsed, list):
+                return _normalize_tags(parsed)
+            logger.warning(
+                "agent_memory_items.tags stored as JSON scalar, not list — normalizing to single-tag list (value=%r)",
+                value,
+            )
+            return [str(parsed).strip()]
+        logger.warning(
+            "agent_memory_items.tags stored as %s, not JSON list — normalizing to single-tag list (value=%r)",
+            type(value).__name__,
+            value,
+        )
+        return [str(value).strip()]
 
 
 class MemoryToolNamespace(SQLModel, table=True):
@@ -69,7 +132,7 @@ class MemoryToolItem(SQLModel, table=True):
     content: str = Field(sa_column=Column(Text, nullable=False))
     title: Optional[str] = Field(default=None, max_length=500)
     category: Optional[str] = Field(default=None, index=True, max_length=100)
-    tags: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    tags: list[str] = Field(default_factory=list, sa_column=Column(TagsJSON, nullable=False))
     version: int = Field(default=1, ge=1)
     expires_at: Optional[datetime] = Field(
         default=None,
@@ -113,9 +176,7 @@ class MemoryScope:
 
     @property
     def namespace_id(self) -> str:
-        material = "\0".join(
-            (self.owner_id, self.workflow_id, self.memory_node_id)
-        ).encode("utf-8")
+        material = "\0".join((self.owner_id, self.workflow_id, self.memory_node_id)).encode("utf-8")
         return "mem_" + hashlib.sha256(material).hexdigest()[:48]
 
 
@@ -141,14 +202,14 @@ class MemoryItemView(BaseModel):
     expires_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
-    indexing_state: Literal["lexical", "embedding_ready", "embedding_failed"] = (
-        "lexical"
-    )
+    indexing_state: Literal["lexical", "embedding_ready", "embedding_failed"] = "lexical"
 
     model_config = ConfigDict(from_attributes=True)
 
 
 def _normalize_tags(tags: Optional[Iterable[str]]) -> list[str]:
+    if isinstance(tags, str):
+        tags = [tags]
     normalized: list[str] = []
     for tag in tags or ():
         value = str(tag).strip().lower()
@@ -158,13 +219,7 @@ def _normalize_tags(tags: Optional[Iterable[str]]) -> list[str]:
 
 
 def _normalize_categories(categories: Optional[Iterable[str]]) -> list[str]:
-    return [
-        value
-        for value in dict.fromkeys(
-            str(category).strip().lower() for category in categories or ()
-        )
-        if value
-    ]
+    return [value for value in dict.fromkeys(str(category).strip().lower() for category in categories or ()) if value]
 
 
 def _encode_cursor(offset: int) -> str:
@@ -227,9 +282,7 @@ class MemoryToolStore:
             async with engine.begin() as connection:
                 for table_obj in tables:
                     await connection.run_sync(
-                        lambda sync_connection, table_obj=table_obj: table_obj.create(
-                            sync_connection, checkfirst=True
-                        )
+                        lambda sync_connection, table_obj=table_obj: table_obj.create(sync_connection, checkfirst=True)
                     )
                 if engine.dialect.name == "sqlite":
                     try:
@@ -283,22 +336,14 @@ class MemoryToolStore:
             MemoryToolItem.expires_at > now,
         )
 
-    async def _projection_states(
-        self, session: Any, item_ids: Sequence[str]
-    ) -> dict[str, str]:
+    async def _projection_states(self, session: Any, item_ids: Sequence[str]) -> dict[str, str]:
         if not item_ids:
             return {}
-        result = await session.execute(
-            select(MemoryToolEmbeddingProjection).where(
-                MemoryToolEmbeddingProjection.item_id.in_(item_ids)
-            )
-        )
+        result = await session.execute(select(MemoryToolEmbeddingProjection).where(MemoryToolEmbeddingProjection.item_id.in_(item_ids)))
         return {row.item_id: row.status for row in result.scalars().all()}
 
     @staticmethod
-    def _serialize_item(
-        item: MemoryToolItem, projection_status: Optional[str] = None
-    ) -> dict[str, Any]:
+    def _serialize_item(item: MemoryToolItem, projection_status: Optional[str] = None) -> dict[str, Any]:
         if projection_status == "ready":
             indexing_state = "embedding_ready"
         elif projection_status == "failed":
@@ -323,10 +368,7 @@ class MemoryToolStore:
             return
         try:
             await session.execute(
-                text(
-                    "DELETE FROM agent_memory_items_fts "
-                    "WHERE memory_id = :memory_id"
-                ),
+                text("DELETE FROM agent_memory_items_fts WHERE memory_id = :memory_id"),
                 {"memory_id": item.id},
             )
             await session.execute(
@@ -359,10 +401,7 @@ class MemoryToolStore:
             return
         try:
             await session.execute(
-                text(
-                    "DELETE FROM agent_memory_items_fts "
-                    "WHERE memory_id = :memory_id"
-                ),
+                text("DELETE FROM agent_memory_items_fts WHERE memory_id = :memory_id"),
                 {"memory_id": item_id},
             )
         except Exception:
@@ -372,9 +411,7 @@ class MemoryToolStore:
             if engine is not None:
                 self._engine_fts[engine] = False
 
-    async def _refresh_embedding(
-        self, namespace_id: str, item_id: str, content: str
-    ) -> str:
+    async def _refresh_embedding(self, namespace_id: str, item_id: str, content: str) -> str:
         if self.embedder is None:
             return "lexical"
         status: Literal["ready", "failed"]
@@ -455,9 +492,7 @@ class MemoryToolStore:
             mutation_id=operation_id,
         )
         if applied:
-            state = await self._refresh_embedding(
-                scope.namespace_id, item_id, content
-            )
+            state = await self._refresh_embedding(scope.namespace_id, item_id, content)
             if isinstance(result.get("memory"), dict):
                 result["memory"]["indexing_state"] = state
         result["receipt"] = {
@@ -466,9 +501,7 @@ class MemoryToolStore:
         }
         return result
 
-    async def get(
-        self, scope: MemoryScope, memory_id: str
-    ) -> dict[str, Any]:
+    async def get(self, scope: MemoryScope, memory_id: str) -> dict[str, Any]:
         await self.ensure_schema()
         async with self._session_db().get_session() as session:
             result = await session.execute(
@@ -538,36 +571,21 @@ class MemoryToolStore:
                     break
             page_entries = collected[:limit]
             page = [item for item, _position in page_entries]
-            states = await self._projection_states(
-                session, [item.id for item in page]
-            )
+            states = await self._projection_states(session, [item.id for item in page])
             has_more = len(collected) > limit
-            next_offset = (
-                page_entries[-1][1] if page_entries else scanned
-            )
+            next_offset = page_entries[-1][1] if page_entries else scanned
             return {
                 "operation": "list",
-                "items": [
-                    self._serialize_item(item, states.get(item.id))
-                    for item in page
-                ],
+                "items": [self._serialize_item(item, states.get(item.id)) for item in page],
                 "count": len(page),
-                "next_cursor": (
-                    _encode_cursor(next_offset) if has_more else None
-                ),
+                "next_cursor": (_encode_cursor(next_offset) if has_more else None),
                 "retrieval": "sql",
             }
 
-    async def _fts_ids(
-        self, namespace_id: str, query: str
-    ) -> Optional[list[str]]:
+    async def _fts_ids(self, namespace_id: str, query: str) -> Optional[list[str]]:
         if not self._fts_available:
             return None
-        tokens = [
-            token.lower()
-            for token in re.findall(r"[^\W_]+", query, flags=re.UNICODE)
-            if token
-        ][:20]
+        tokens = [token.lower() for token in re.findall(r"[^\W_]+", query, flags=re.UNICODE) if token][:20]
         if not tokens:
             return []
         # Tokens are reduced to Unicode word characters before interpolation;
@@ -623,36 +641,18 @@ class MemoryToolStore:
                 if not ranked_ids:
                     candidates: list[MemoryToolItem] = []
                 else:
-                    selected = await session.execute(
-                        select(MemoryToolItem).where(
-                            *clauses, MemoryToolItem.id.in_(ranked_ids)
-                        )
-                    )
+                    selected = await session.execute(select(MemoryToolItem).where(*clauses, MemoryToolItem.id.in_(ranked_ids)))
                     by_id = {item.id: item for item in selected.scalars().all()}
-                    candidates = [
-                        by_id[item_id]
-                        for item_id in ranked_ids
-                        if item_id in by_id
-                    ]
+                    candidates = [by_id[item_id] for item_id in ranked_ids if item_id in by_id]
             else:
-                terms = [
-                    token.lower()
-                    for token in re.findall(
-                        r"[^\W_]+", query, flags=re.UNICODE
-                    )
-                    if token
-                ][:20]
+                terms = [token.lower() for token in re.findall(r"[^\W_]+", query, flags=re.UNICODE) if token][:20]
                 for term in terms:
                     pattern = f"%{term}%"
                     clauses.append(
                         or_(
                             func.lower(MemoryToolItem.content).like(pattern),
-                            func.lower(
-                                func.coalesce(MemoryToolItem.title, "")
-                            ).like(pattern),
-                            func.lower(
-                                func.coalesce(MemoryToolItem.category, "")
-                            ).like(pattern),
+                            func.lower(func.coalesce(MemoryToolItem.title, "")).like(pattern),
+                            func.lower(func.coalesce(MemoryToolItem.category, "")).like(pattern),
                         )
                     )
                 selected = await session.execute(
@@ -665,29 +665,15 @@ class MemoryToolStore:
                     .limit(1000)
                 )
                 candidates = list(selected.scalars().all())
-            filtered = [
-                item
-                for item in candidates
-                if not tag_filter
-                or tag_filter.issubset(set(item.tags or []))
-            ]
+            filtered = [item for item in candidates if not tag_filter or tag_filter.issubset(set(item.tags or []))]
             page = filtered[offset : offset + limit]
-            states = await self._projection_states(
-                session, [item.id for item in page]
-            )
+            states = await self._projection_states(session, [item.id for item in page])
             next_offset = offset + len(page)
             return {
                 "operation": "recall",
-                "items": [
-                    self._serialize_item(item, states.get(item.id))
-                    for item in page
-                ],
+                "items": [self._serialize_item(item, states.get(item.id)) for item in page],
                 "count": len(page),
-                "next_cursor": (
-                    _encode_cursor(next_offset)
-                    if next_offset < len(filtered)
-                    else None
-                ),
+                "next_cursor": (_encode_cursor(next_offset) if next_offset < len(filtered) else None),
                 "retrieval": retrieval,
             }
 
@@ -716,10 +702,7 @@ class MemoryToolStore:
             if item is None:
                 raise MemoryNotFoundError("Memory item not found")
             if item.version != expected_version:
-                raise MemoryVersionConflictError(
-                    f"Memory version conflict: expected {expected_version}, "
-                    f"current {item.version}"
-                )
+                raise MemoryVersionConflictError(f"Memory version conflict: expected {expected_version}, current {item.version}")
             for key, value in patch.items():
                 if key == "tags":
                     value = _normalize_tags(value)
@@ -780,17 +763,10 @@ class MemoryToolStore:
             if item is None:
                 raise MemoryNotFoundError("Memory item not found")
             if item.version != expected_version:
-                raise MemoryVersionConflictError(
-                    f"Memory version conflict: expected {expected_version}, "
-                    f"current {item.version}"
-                )
+                raise MemoryVersionConflictError(f"Memory version conflict: expected {expected_version}, current {item.version}")
             forgotten = self._serialize_item(item)
             await self._fts_delete(session, item.id)
-            await session.execute(
-                delete(MemoryToolEmbeddingProjection).where(
-                    MemoryToolEmbeddingProjection.item_id == item.id
-                )
-            )
+            await session.execute(delete(MemoryToolEmbeddingProjection).where(MemoryToolEmbeddingProjection.item_id == item.id))
             await session.delete(item)
             return {"operation": "forget", "memory": forgotten}
 
@@ -818,40 +794,24 @@ class MemoryToolStore:
 
         async def _mutate(session: Any) -> dict[str, Any]:
             await self._ensure_namespace(session, scope)
-            result = await session.execute(
-                select(MemoryToolItem.id).where(
-                    MemoryToolItem.namespace_id == scope.namespace_id
-                )
-            )
+            result = await session.execute(select(MemoryToolItem.id).where(MemoryToolItem.namespace_id == scope.namespace_id))
             item_ids = list(result.scalars().all())
             if self._fts_available:
                 try:
                     await session.execute(
-                        text(
-                            "DELETE FROM agent_memory_items_fts "
-                            "WHERE namespace_id = :namespace_id"
-                        ),
+                        text("DELETE FROM agent_memory_items_fts WHERE namespace_id = :namespace_id"),
                         {"namespace_id": scope.namespace_id},
                     )
                 except Exception:
-                    logger.warning(
-                        "Failed to clear memory FTS projection", exc_info=True
-                    )
+                    logger.warning("Failed to clear memory FTS projection", exc_info=True)
                     self._fts_available = False
                     engine = getattr(self.database, "engine", None)
                     if engine is not None:
                         self._engine_fts[engine] = False
             await session.execute(
-                delete(MemoryToolEmbeddingProjection).where(
-                    MemoryToolEmbeddingProjection.namespace_id
-                    == scope.namespace_id
-                )
+                delete(MemoryToolEmbeddingProjection).where(MemoryToolEmbeddingProjection.namespace_id == scope.namespace_id)
             )
-            await session.execute(
-                delete(MemoryToolItem).where(
-                    MemoryToolItem.namespace_id == scope.namespace_id
-                )
-            )
+            await session.execute(delete(MemoryToolItem).where(MemoryToolItem.namespace_id == scope.namespace_id))
             return {"operation": "clear", "cleared": len(item_ids)}
 
         result, applied = await self.database.run_runtime_mutation(
