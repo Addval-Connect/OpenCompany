@@ -42,9 +42,13 @@
    de carga completo, el valor llega crudo y la coerción es ours; la
    serialización al escribir queda en el `impl` JSON (DDL compila como
    JSON, sin cambio de schema).
-2. **`recall()` no garantiza filas fuera de banda**: el índice FTS no las
-   contiene (el 18-dic se reindexó a mano). El test solo exige no-crash;
-   el reindexado de filas fuera de banda es problema aparte.
+2. **`recall()` sí encuentra filas fuera de banda**: la primera versión solo
+   garantizaba no-crash (el índice FTS no contiene esas filas). En revisión la
+   operadora cuestionó que el test se hubiera aflojado en vez de endurecer el
+   código — razón asistida. El fix final: cuando FTS corre, `recall()` **une**
+   el ranking FTS con el barrido léxico (`fts+lexical`), y el barrido léxico
+   ahora incluye los `tags` (cast a texto). Las filas fuera de banda vuelven a
+   ser encontrables sin reindexado manual; los tests exigen encontrarlas.
 3. **Interceptar el warning en test**: `structlog.configure(cache_logger_
    on_first_use=True)` hace que `capture_logs`/`caplog` no vean los
    loggers ya cacheados; el test sustituye el logger del módulo por un

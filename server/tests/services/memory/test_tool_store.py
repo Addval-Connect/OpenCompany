@@ -224,10 +224,11 @@ async def test_plain_text_tags_load_normalized_not_crash(memory_database, monkey
     assert by_id["bpo-item"]["tags"] == ["bpo credenciales odoo"]
     assert by_id["empty-item"]["tags"] == []
     assert by_id["json-item"]["tags"] == ["valid", "json"]
-    # recall() must not crash either; out-of-band rows lack an FTS entry
-    # (reindexing them is a separate concern — the 18-dic repair did it
-    # manually), so only the no-crash contract is asserted here.
-    assert isinstance(recalled["count"], int)
+    # recall() must also FIND the out-of-band row (FTS never indexed it —
+    # the lexical union added for the 18-dic incident covers that gap).
+    bpo_recalled = [item for item in recalled["items"] if item["id"] == "bpo-item"]
+    assert bpo_recalled, "recall() must surface out-of-band rows via lexical union"
+    assert bpo_recalled[0]["tags"] == ["bpo credenciales odoo"]
     assert fetched["memory"]["tags"] == ["bpo credenciales odoo"]
     assert any("plain text" in message for message in warnings_seen)
 

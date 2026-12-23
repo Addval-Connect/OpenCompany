@@ -637,6 +637,35 @@ class MemoryToolStore:
             ]
             if category_filter:
                 clauses.append(MemoryToolItem.category.in_(category_filter))
+
+            async def _lexical_candidates() -> list[MemoryToolItem]:
+                terms = [token.lower() for token in re.findall(r"[^\W_]+", query, flags=re.UNICODE) if token][:20]
+                if not terms:
+                    return []
+                term_clauses = list(clauses)
+                for term in terms:
+                    pattern = f"%{term}%"
+                    term_clauses.append(
+                        or_(
+                            func.lower(MemoryToolItem.content).like(pattern),
+                            func.lower(func.coalesce(MemoryToolItem.title, "")).like(pattern),
+                            func.lower(func.coalesce(MemoryToolItem.category, "")).like(pattern),
+                            # Out-of-band rows never made it into FTS; tags
+                            # must still be findable via the lexical path.
+                            func.lower(func.cast(MemoryToolItem.tags, Text)).like(pattern),
+                        )
+                    )
+                selected = await session.execute(
+                    select(MemoryToolItem)
+                    .where(*term_clauses)
+                    .order_by(
+                        MemoryToolItem.updated_at.desc(),
+                        MemoryToolItem.id.desc(),
+                    )
+                    .limit(1000)
+                )
+                return list(selected.scalars().all())
+
             if ranked_ids is not None:
                 if not ranked_ids:
                     candidates: list[MemoryToolItem] = []
@@ -644,27 +673,16 @@ class MemoryToolStore:
                     selected = await session.execute(select(MemoryToolItem).where(*clauses, MemoryToolItem.id.in_(ranked_ids)))
                     by_id = {item.id: item for item in selected.scalars().all()}
                     candidates = [by_id[item_id] for item_id in ranked_ids if item_id in by_id]
+                # Robustness (incident 2026-12-18): rows written out-of-band
+                # never enter the FTS index, so the ranked path alone would
+                # keep them invisible forever. Union the lexical scan, FTS
+                # ranking first.
+                lexical = [item for item in await _lexical_candidates() if item.id not in {c.id for c in candidates}]
+                if lexical:
+                    retrieval = "fts+lexical"
+                    candidates = [*candidates, *lexical]
             else:
-                terms = [token.lower() for token in re.findall(r"[^\W_]+", query, flags=re.UNICODE) if token][:20]
-                for term in terms:
-                    pattern = f"%{term}%"
-                    clauses.append(
-                        or_(
-                            func.lower(MemoryToolItem.content).like(pattern),
-                            func.lower(func.coalesce(MemoryToolItem.title, "")).like(pattern),
-                            func.lower(func.coalesce(MemoryToolItem.category, "")).like(pattern),
-                        )
-                    )
-                selected = await session.execute(
-                    select(MemoryToolItem)
-                    .where(*clauses)
-                    .order_by(
-                        MemoryToolItem.updated_at.desc(),
-                        MemoryToolItem.id.desc(),
-                    )
-                    .limit(1000)
-                )
-                candidates = list(selected.scalars().all())
+                candidates = await _lexical_candidates()
             filtered = [item for item in candidates if not tag_filter or tag_filter.issubset(set(item.tags or []))]
             page = filtered[offset : offset + limit]
             states = await self._projection_states(session, [item.id for item in page])
