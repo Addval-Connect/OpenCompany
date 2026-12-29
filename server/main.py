@@ -358,6 +358,12 @@ async def lifespan(app: FastAPI):
             run_temporal_lifecycle(app.state, settings, startup_log=_startup_log),
             name="temporal-init",
         )
+        # Resident zombie-task watch: sweeps each ready namespace for
+        # stale-running tasks and surfaces them to the operator (detection
+        # only — cancellation stays a human call).
+        from services.temporal.lifecycle import start_zombie_task_watch
+
+        await start_zombie_task_watch(app.state, settings, _startup_log)
     else:
         _startup_log("[Temporal] Disabled")
 
@@ -412,6 +418,15 @@ async def lifespan(app: FastAPI):
         except (asyncio.CancelledError, Exception):
             pass
     _startup_log("Lifespan shutdown: temporal lifecycle task cancelled")
+
+    # Stop the resident zombie-task watch (spawned with the Temporal init).
+    try:
+        from services.temporal.lifecycle import stop_zombie_task_watch
+
+        await stop_zombie_task_watch(app.state)
+        _startup_log("Lifespan shutdown: zombie-task watch stopped")
+    except Exception as exc:
+        logger.warning(f"Zombie-task watch stop raised: {exc}")
 
     # Stop tenant namespace workers first (pools then managers), then the
     # default-namespace workers.
