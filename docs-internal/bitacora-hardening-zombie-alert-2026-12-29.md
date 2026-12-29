@@ -111,3 +111,22 @@ Con el watch vivo en EC2: la tarea atascada del incidente (si volviera)
 produce en ≤ 15 min el log `[ZombieWatch] task task_XXX … is 'running'` y el
 broadcast en la consola del operador; dos barridos sobre la misma tarea no
 duplican la alerta.
+
+## Auditoría (la pata 4 del circuito — 29-dic tarde)
+
+La primera pasada del PR dejó tres caminos **declarados en la bitácora sin
+test**. La auditoría los entra rojo-primero (commit de auditoría):
+
+- **A1 (real, red→verde)**: la memoria de alertas estaba claveada por
+  `task_id` solo — los ids se acuñan por namespace, así que una colisión
+  cross-namespace habría silenciado la alerta real de un namespace. Test
+  (`test_same_task_id_in_two_namespaces_alerts_each`) rojo (1 alerta de 2
+  esperadas) → memoria claveada por `(namespace, task_id)`.
+- **A7**: el broadcast WS no estaba afirmado — test
+  (`test_alert_broadcast_targets_the_owning_namespace`) fija que el
+  `broadcast` va con `tenant_id` del namespace dueño, nunca global.
+- **A6**: el orden del barrido (oldest-first) sin test — extendido el test
+  de la Database real (`test_database_cutoff_orders_by_started_at_oldest_first`).
+
+Suite completa tras la auditoría: **4192 passed, 2 skipped, 0 fallos**
+(396.52 s). ruff limpio.

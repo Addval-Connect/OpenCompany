@@ -203,6 +203,81 @@ def test_interval_zero_disables_the_loop():
     assert watch._task is None
 
 
+# ---- Auditoría (29-dic): los caminos declarados sin test, rojo-primero ----
+
+
+@pytest.mark.asyncio
+async def test_same_task_id_in_two_namespaces_alerts_each(monkeypatch):
+    """Task ids are minted per namespace, so a collision across namespaces is
+    possible; the alert memory must be keyed by (namespace, task_id) — a
+    task_id-only key would silence one namespace's real alert (auditoría A1)."""
+    watch = _configure_watch(
+        monkeypatch,
+        {
+            "addval-connect": [_task("task_same", hours_old=2.0)],
+            "addval-tax": [_task("task_same", hours_old=2.0)],
+        },
+        namespaces=("addval-connect", "addval-tax"),
+    )
+    await watch.sweep()
+
+    alerts = await _alerted(watch)
+    assert sorted(a["namespace"] for a in alerts) == ["addval-connect", "addval-tax"]
+
+
+@pytest.mark.asyncio
+async def test_alert_broadcast_targets_the_owning_namespace(monkeypatch):
+    """The WS broadcast is tenant-scoped: a stale task in addval-connect must
+    broadcast with tenant_id='addval-connect', never globally (auditoría A7)."""
+
+    broadcast = AsyncMock()
+    broadcaster = SimpleNamespace(broadcast=broadcast)
+    import services.status_broadcaster as broadcaster_module
+
+    monkeypatch.setattr(broadcaster_module, "get_status_broadcaster", lambda: broadcaster)
+    watch = _configure_watch(monkeypatch, {"default": [_task("task_stale", hours_old=2.0)]})
+    await watch.sweep()
+
+    assert broadcast.await_count == 1
+    kwargs = broadcast.await_args.kwargs
+    assert kwargs["tenant_id"] == "default"
+    assert broadcast.await_args.args[0]["type"] == "zombie_task_alert"
+
+
+@pytest.mark.asyncio
+async def test_database_cutoff_orders_by_started_at_oldest_first(real_database):
+    """The sweep's report reads oldest-first: the operator works the queue in
+    the order the stalls happened (auditoría A6)."""
+    database = real_database
+    from sqlalchemy import update
+    import sys as _sys
+
+    team_task_model = _sys.modules["tests._real_zombie_database"].TeamTask
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+
+    for i, task_id in enumerate(("task_b", "task_a")):
+        await database.create_durable_team_task(
+            id=task_id, team_id=f"team-{i}", title=task_id,
+            status="running", workflow_id="wf-1", execution_id=f"exec-{i}",
+            created_by="lead-1",
+        )
+    async with database.get_session() as session:
+        await session.execute(
+            update(team_task_model).where(team_task_model.id == "task_b").values(
+                started_at=cutoff - timedelta(hours=5)
+            )
+        )
+        await session.execute(
+            update(team_task_model).where(team_task_model.id == "task_a").values(
+                started_at=cutoff - timedelta(hours=3)
+            )
+        )
+        await session.commit()
+
+    stale = await database.get_stale_running_team_tasks(cutoff)
+    assert [t["id"] for t in stale] == ["task_b", "task_a"]  # oldest first
+
+
 # ---- Database contract (real sqlite): the cutoff filters on started_at ----
 
 

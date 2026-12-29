@@ -81,9 +81,11 @@ class ZombieTaskWatch:
         self.interval_seconds = max(0.0, float(interval_seconds or 0.0))
         self.stale_hours = max(0.0, float(stale_hours or 0.0))
         self._task: Optional[asyncio.Task] = None
-        # task_id -> True while it keeps alerting; forgotten as soon as the
-        # task stops being stale, so a re-stalled task alerts again.
-        self._alerted: Dict[str, bool] = {}
+        # (namespace, task_id) -> True while it keeps alerting; forgotten as
+        # soon as the task stops being stale, so a re-stalled task alerts
+        # again. Keyed by namespace too: task ids are minted per namespace,
+        # so a cross-namespace collision must not silence a real alert.
+        self._alerted: Dict[tuple, bool] = {}
         # Pluggable alert sink (tests drain this); production also broadcasts.
         self._alerts_for_test: List[Dict[str, Any]] = []
 
@@ -140,10 +142,10 @@ class ZombieTaskWatch:
                 task_id = str(task.get("id") or "")
                 if not task_id:
                     continue
-                now_stale.add(task_id)
-                if self._alerted.get(task_id):
+                now_stale.add((namespace, task_id))
+                if self._alerted.get((namespace, task_id)):
                     continue
-                self._alerted[task_id] = True
+                self._alerted[(namespace, task_id)] = True
                 await self._alert(namespace, task)
 
         # Forget resolved tasks so a re-stalled one alerts again.
