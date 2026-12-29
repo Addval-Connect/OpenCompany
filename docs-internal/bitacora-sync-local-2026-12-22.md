@@ -8,7 +8,7 @@
 - Rama activa `postgres-migration` @ `cc49e8e4`. Árbol sucio: `.env` modificado
   (+8 líneas: `DATABASE_URL`, `WORKFLOW_CONTROL_CRASH_RECOVERY`,
   `API_KEY_ENCRYPTION_KEY` ya existente con valor real) y
-  `docs-internal/bitacora-deploy-namespaces-owner-2026-12-14.md` sin trackear.
+  `docs-internal/bitacora-deploy-namespaces-owner-2026-12-14.md` sin trackear. docs-lint: ignore (esa bitácora vive commiteada en la rama `postgres-migration`, commit `cd20cc95` — la cita del plan 3 es a la otra rama, no a este árbol)
 - `origin/main` @ `d4c63461` (PR #93).
 
 ## Fase 0 — Preservación
@@ -41,7 +41,7 @@
     `migracion-*` y snapshot 2026-11-18).
   - `CLAUDE.md`, `deploy/ec2/bootstrap.sh` → **`main`** (revisada; el diff de la
     rama era una frase informativa sobre CLIs npm).
-  - `server/nodes/workflow/workflow_introspect/meta.json` → **se conserva el de
+  - `server/nodes/workflow/workflow_introspect/meta.json` docs-lint: ignore (el nodo completo solo existe en `postgres-migration`; la cita describe el estado de la rama, no de este árbol) → **se conserva el de
     la rama**: el nodo completo solo existe en `postgres-migration` (main nunca
     lo tuvo; verificado con `git grep` sobre `main` — 0 referencias). Parte del
     material a trocear en el plan 4.
