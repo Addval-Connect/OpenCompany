@@ -301,6 +301,18 @@ class Settings(BaseSettings):
         env="TEMPORAL_WORKER_RESTART_BACKOFF_MAX_SECONDS",
         gt=0,
     )
+    # Worker-pool watchdog: every N seconds, probe Temporal for live
+    # ACTIVITY pollers on each queue and re-arm a queue that stopped
+    # polling. Closes the blind spot of the crash-restart loops: they only
+    # fire when run() RAISES — a clean run() exit or a hung poller (the
+    # production incident of 2026-12-29, which stalled a tenant's
+    # workflows for 12+ hours with zero visible errors) leaves the queue
+    # silently unpolled forever. 0 disables the watchdog.
+    temporal_worker_watchdog_interval_seconds: float = Field(
+        default=60.0,
+        env="TEMPORAL_WORKER_WATCHDOG_INTERVAL_SECONDS",
+        ge=0,
+    )
     # Backend-owned dev-server health monitor: after startup the lifespan
     # keeps probing the Temporal dev server at this interval and respawns
     # it if the child process dies while the backend stays up. Loopback

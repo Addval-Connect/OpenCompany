@@ -117,6 +117,60 @@ def create_runtime() -> Runtime:
     )
 
 
+async def queue_has_activity_pollers(client: Client, queue: str) -> bool:
+    """Probe Temporal for live ACTIVITY pollers on one queue.
+
+    ``task_queue_type=ACTIVITY`` is the precise probe: the incident shape
+    is the *activity* poller dying while the *workflow-task* poller of the
+    same worker stays alive (one worker identity, one entry in the
+    default pollers list). Probe failures are fail-safe — "unknown" is
+    never treated as "dead", so a server blip cannot restart healthy
+    workers.
+    """
+    from temporalio.api.enums.v1 import TaskQueueType
+    from temporalio.api.taskqueue.v1 import TaskQueue
+    from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
+
+    try:
+        resp = await client.workflow_service.describe_task_queue(
+            DescribeTaskQueueRequest(
+                namespace=client.namespace,
+                task_queue=TaskQueue(name=queue),
+                task_queue_type=TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-safe on probe errors
+        logger.warning(f"[Watchdog] DescribeTaskQueue({queue!r}) failed: {exc}")
+        return True
+    return bool(resp.pollers)
+
+
+def _watchdog_interval_seconds() -> float:
+    """Watchdog probe interval; ``0`` disables the loop entirely.
+
+    Read at loop start (not module load) so test fixtures and env
+    reloads pick up overrides. Falls back to the 60 s default when the
+    Settings object predates the key (stubs in older tests).
+    """
+    from core.config import Settings
+
+    try:
+        raw = float(getattr(Settings(), "temporal_worker_watchdog_interval_seconds", 60.0) or 0.0)
+    except (TypeError, ValueError):
+        return 60.0
+    return max(0.0, raw)
+
+
+def _dead_probe_streaks() -> int:
+    """Consecutive dead probes required before a rebuild fires.
+
+    One dead probe is not evidence: a worker's first poll may not have
+    landed yet, and DescribeTaskQueue can flake. Two consecutive dead
+    probes (≥ 2× interval, ≥ 2 min with the default 60 s) is.
+    """
+    return 2
+
+
 class TemporalWorkerManager:
     """Manages the Temporal worker lifecycle with shared resources.
 
@@ -144,6 +198,13 @@ class TemporalWorkerManager:
         self._worker_task: Optional[asyncio.Task] = None
         self._session: Optional[aiohttp.ClientSession] = None
         self._activities: Optional[NodeExecutionActivities] = None
+        # Watchdog state (incident 2026-12-29): the crash-restart loop in
+        # _run_worker only fires when run() RAISES — a clean exit of run()
+        # or a hung poller leaves the queue unpolled forever, silently.
+        self._watchdog_task: Optional[asyncio.Task] = None
+        self._dead_streaks: dict[str, int] = {}
+        self._rebuilds = 0
+        self._stopping = False
 
     @property
     def is_running(self) -> bool:
@@ -184,6 +245,13 @@ class TemporalWorkerManager:
                 self._run_worker(),
                 name="temporal-worker",
             )
+
+            # Watchdog: poller-death probe for THIS queue (see _run_worker's
+            # clean-shutdown/hung-poller blind spots). interval 0 disables it.
+            if _watchdog_interval_seconds() > 0:
+                self._watchdog_task = asyncio.create_task(
+                    self._watchdog_loop(), name="temporal-worker-watchdog"
+                )
 
     async def _build_worker(self) -> Worker:
         """Construct a fresh, ready-to-run Worker instance.
@@ -349,10 +417,90 @@ class TemporalWorkerManager:
                 # failures are retried rather than fatal.
                 logger.error(f"Temporal worker rebuild failed; will retry: {build_exc}")
 
+    async def _watchdog_loop(self) -> None:
+        """Periodically probe this queue's ACTIVITY pollers; re-arm on death.
+
+        Runs alongside the supervising ``_run_worker`` task. Every check
+        is fail-safe: a probe error or a restart error is logged and the
+        loop keeps ticking — the watchdog must never take the process
+        down while trying to save it.
+        """
+        interval = _watchdog_interval_seconds()
+        if interval <= 0:
+            logger.info("[Watchdog] disabled (interval=0)")
+            return
+        logger.info(f"[Watchdog] worker watchdog started (queue={self.task_queue!r}, interval={interval:.0f}s)")
+        while True:
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                raise
+            try:
+                if self._stopping:
+                    return
+                if self._worker_task is None or self._worker_task.done():
+                    await self._restart_worker("supervising task exited (clean shutdown of run())")
+                elif await queue_has_activity_pollers(self.client, self.task_queue):
+                    self._dead_streaks.pop(self.task_queue, None)
+                else:
+                    streak = self._dead_streaks.get(self.task_queue, 0) + 1
+                    self._dead_streaks[self.task_queue] = streak
+                    if streak < _dead_probe_streaks():
+                        logger.warning(
+                            f"[Watchdog] queue {self.task_queue!r} has no activity pollers "
+                            f"(probe {streak} in a row)"
+                        )
+                    else:
+                        await self._restart_worker(f"no activity pollers for {streak} consecutive probes")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the loop must survive any check failure
+                logger.warning(f"[Watchdog] check failed: {exc}")
+
+    async def _restart_worker(self, reason: str) -> None:
+        """Cancel the dead worker's supervising task and re-arm the queue.
+
+        The SDK ``Worker`` is single-use, so the rebuild is mandatory
+        (same contract as the crash-restart path in :meth:`_run_worker`).
+        The shared session and activity instance stay — they are not
+        per-worker.
+        """
+        self._dead_streaks.pop(self.task_queue, None)
+        self._rebuilds += 1
+        logger.error(
+            f"[Watchdog] queue {self.task_queue!r} is unpolled ({reason}) "
+            f"— rebuilding worker (incident {self._rebuilds})"
+        )
+        task = self._worker_task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 — a dying task must not block the restart
+                pass
+        self._worker = await self._build_worker()
+        self._worker_task = asyncio.create_task(self._run_worker(), name="temporal-worker")
+
     async def stop(self) -> None:
         """Stop the Temporal worker and cleanup resources."""
         if not self.is_running:
             return
+
+        logger.info("Stopping Temporal worker")
+
+        self._stopping = True
+
+        if self._watchdog_task is not None:
+            self._watchdog_task.cancel()
+            try:
+                await self._watchdog_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
+            self._watchdog_task = None
 
         logger.info("Stopping Temporal worker")
 
@@ -436,6 +584,15 @@ class TemporalWorkerPool:
         self.queues = queues or distinct_task_queues()
         self._workers: list[Worker] = []
         self._tasks: list[asyncio.Task] = []
+        # Watchdog state (incident 2026-12-29): _run_queue_worker restarts
+        # on a raised crash, but a clean run() exit or a hung poller leaves
+        # the queue unpolled forever — this dict + the watchdog loop in
+        # start()/stop() close that gap.
+        self._queue_tasks: dict[str, asyncio.Task] = {}
+        self._dead_streaks: dict[str, int] = {}
+        self._watchdog_task: Optional[asyncio.Task] = None
+        self._rebuilds = 0
+        self._stopping = False
 
     def _concurrency_for(self, queue: str) -> int:
         """Slots for a queue: explicit env override > mode-scaled default.
@@ -629,10 +786,107 @@ class TemporalWorkerPool:
             # instance is owned by the supervising task.
             self._workers.append(worker)
             self._tasks.append(task)
+            self._queue_tasks[queue] = task
+
+        # Watchdog: poller-death probe per queue (closes the blind spot of
+        # _run_queue_worker: a clean run() exit or a hung poller leaves the
+        # queue silently unpolled forever). interval 0 disables it.
+        if _watchdog_interval_seconds() > 0:
+            self._watchdog_task = asyncio.create_task(self._watchdog_loop(), name="worker-pool-watchdog")
+
+    async def _watchdog_loop(self) -> None:
+        """Periodically probe every pool queue's ACTIVITY pollers.
+
+        Fail-safe by construction: a probe error or a restart error is
+        logged and the loop keeps ticking — the watchdog must never take
+        the process down while trying to save it.
+        """
+        interval = _watchdog_interval_seconds()
+        if interval <= 0:
+            logger.info("[Watchdog] disabled (interval=0)")
+            return
+        logger.info(f"[Watchdog] pool watchdog started (queues={self.queues}, interval={interval:.0f}s)")
+        while True:
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                raise
+            try:
+                for queue in self.queues:
+                    if self._stopping:
+                        return
+                    await self._watchdog_check(queue)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — the loop must survive any check failure
+                logger.warning(f"[Watchdog] check failed: {exc}")
+
+    async def _watchdog_check(self, queue: str) -> None:
+        """One probe for one queue; two consecutive dead probes rebuild."""
+        task = self._queue_tasks.get(queue)
+        if task is None:
+            return  # skipped at start (no activities) — nothing to watch
+        if task.done():
+            await self._rebuild_queue(queue, "supervising task exited (clean shutdown of run())")
+            return
+        if await queue_has_activity_pollers(self.client, queue):
+            self._dead_streaks.pop(queue, None)
+            return
+        streak = self._dead_streaks.get(queue, 0) + 1
+        self._dead_streaks[queue] = streak
+        if streak < _dead_probe_streaks():
+            logger.warning(f"[Watchdog] queue {queue!r} has no activity pollers (probe {streak} in a row)")
+            return
+        await self._rebuild_queue(queue, f"no activity pollers for {streak} consecutive probes")
+
+    async def _rebuild_queue(self, queue: str, reason: str) -> None:
+        """Cancel the dead queue's supervising task and re-arm the queue.
+
+        The SDK ``Worker`` is single-use, so the rebuild is mandatory
+        (same contract as the crash-restart path in
+        :meth:`_run_queue_worker`).
+        """
+        self._dead_streaks.pop(queue, None)
+        self._rebuilds += 1
+        logger.error(
+            f"[Watchdog] queue {queue!r} is unpolled ({reason}) "
+            f"— rebuilding worker (incident {self._rebuilds})"
+        )
+        task = self._queue_tasks.get(queue)
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 — a dying task must not block the restart
+                pass
+            if task in self._tasks:
+                self._tasks.remove(task)
+        worker = self._build_queue_worker(queue)
+        if worker is None:
+            logger.error(f"[Watchdog] queue {queue!r} has no activities on rebuild; worker not restarted")
+            self._queue_tasks.pop(queue, None)
+            return
+        new_task = asyncio.create_task(self._run_queue_worker(queue, worker), name=f"worker-{queue}")
+        self._queue_tasks[queue] = new_task
+        self._tasks.append(new_task)
 
     async def stop(self) -> None:
+        # Stop first, watchdog second: a cancelled worker task must not be
+        # re-armed by the watchdog mid-shutdown.
+        self._stopping = True
         for task in self._tasks:
             task.cancel()
+        if self._watchdog_task is not None:
+            self._watchdog_task.cancel()
+            try:
+                await self._watchdog_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
+            self._watchdog_task = None
         for task in self._tasks:
             try:
                 await task
@@ -640,6 +894,7 @@ class TemporalWorkerPool:
                 pass
         self._workers.clear()
         self._tasks.clear()
+        self._queue_tasks.clear()
         logger.info("[Pool] All workers stopped")
 
 
