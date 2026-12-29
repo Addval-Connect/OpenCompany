@@ -51,6 +51,10 @@ from temporalio.common import RetryPolicy
 NON_RETRYABLE_ERROR_TYPES: tuple[str, ...] = (
     "NodeUserError",
     "InvalidEvent",
+    # Terminal, descriptive failure of the payload guard on the LLM step
+    # (oversize input/result — incident 2026-12-29). A retry re-plays the
+    # same oversized turn, so retrying is the bug.
+    "PayloadGuardExceeded",
 )
 
 

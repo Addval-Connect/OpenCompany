@@ -205,6 +205,72 @@ class TestWorkflowLoopContract:
         assert "Compaction failed" in result["error"]
 
     @pytest.mark.asyncio
+    async def test_payload_guard_error_reaches_the_operator_verbatim(
+        self,
+        monkeypatch,
+        patched_workflow,
+    ):
+        """The payload guard's message is operator-actionable (what to
+        compact / how to retry) — it must surface verbatim, not behind the
+        generic 'failed unexpectedly' wrapper (auditoría 29-dic A5)."""
+        import asyncio as _asyncio
+
+        from temporalio.exceptions import ActivityError, ApplicationError
+
+        from services.temporal.agent_workflow import AgentWorkflow
+
+        guard_error = ApplicationError(
+            "LLM step result payload too large to persist: 10,665,452 bytes "
+            "exceeds the guard of 1,048,576 bytes. The model emitted an "
+            "oversized tool call: retry the task asking for smaller writes.",
+            type="PayloadGuardExceeded",
+            non_retryable=True,
+        )
+
+        async def fake_execute_activity(name, *, args, **_kwargs):
+            if name == "agent.prepare_payload":
+                return _payload()
+            if name == "agent.broadcast_progress":
+                return {"emitted": True}
+            if name == "agent.execute_llm_step":
+                # Faithful transport: the SDK raises ActivityError (built from
+                # the event history) with the activity's ApplicationError as
+                # `__cause__` — exactly what the except block reads via
+                # getattr(e, "cause", None).
+                from temporalio.api.enums.v1 import RetryState
+
+                raise ActivityError(
+                    "Activity task failed",
+                    scheduled_event_id=1,
+                    started_event_id=2,
+                    identity="worker-1",
+                    activity_type="agent.execute_llm_step",
+                    activity_id="llm-step-1",
+                    retry_state=RetryState.RETRY_STATE_IN_PROGRESS,
+                ) from guard_error
+            if name in ("agent.store_output", "agent.skill.clear"):
+                return {}
+            raise AssertionError(f"Unexpected activity {name}")
+
+        monkeypatch.setattr(
+            patched_workflow,
+            "execute_activity",
+            fake_execute_activity,
+        )
+        monkeypatch.setattr(_asyncio, "sleep", AsyncMock())
+
+        result = await AgentWorkflow().run(
+            {"node_id": "agent-1", "execution_id": "root-run-1"}
+        )
+
+        assert result["success"] is False
+        assert result["error_type"] == "LLMStepError"
+        # Verbatim, with the remedy: NOT the generic 'failed unexpectedly'.
+        assert "LLM step result payload too large" in result["error"]
+        assert "smaller writes" in result["error"]
+        assert "failed unexpectedly" not in result["error"]
+
+    @pytest.mark.asyncio
     async def test_compaction_summarizes_live_messages_without_memory(
         self,
         monkeypatch,
