@@ -313,6 +313,19 @@ class Settings(BaseSettings):
         env="TEMPORAL_WORKER_WATCHDOG_INTERVAL_SECONDS",
         ge=0,
     )
+    # LLM-step payload guard (incident 2026-12-29): one agent turn's
+    # serialized input/result at or over this size fails the step with a
+    # terminal, descriptive ``PayloadGuardExceeded`` error instead of
+    # letting Temporal's server-side payload error limit (2 MB on
+    # start-dev) reject the upload and retry the same turn in a silent,
+    # unbounded loop. The cap on tool results (tool_result_max_chars)
+    # does not bound the model's own emitted tool-call arguments, which
+    # was the incident's shape. 0 disables the guard.
+    temporal_llm_step_payload_guard_bytes: int = Field(
+        default=1024 * 1024,
+        env="TEMPORAL_LLM_STEP_PAYLOAD_GUARD_BYTES",
+        ge=0,
+    )
     # Backend-owned dev-server health monitor: after startup the lifespan
     # keeps probing the Temporal dev server at this interval and respawns
     # it if the child process dies while the backend stays up. Loopback

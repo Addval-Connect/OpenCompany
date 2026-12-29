@@ -444,6 +444,57 @@ async def _save_conversation(
         )
 
 
+def _llm_step_payload_guard_bytes() -> int:
+    """Guard threshold for one LLM step's payloads (input and result).
+
+    ``0`` disables the guard. Read at call time so env overrides and test
+    fixtures apply. Only a real number configures the guard: a Settings
+    double whose attribute is a mock (``int(mock)`` silently yields ``1`` —
+    a 1-byte guard would fire on every payload) resolves to ``0``.
+    """
+    from core.config import Settings
+
+    try:
+        raw = Settings().temporal_llm_step_payload_guard_bytes
+    except (TypeError, ValueError):
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 0
+    return max(0, int(raw))
+
+
+def _payload_guard_error(*, side: str, size: int, threshold: int) -> ApplicationError:
+    """Terminal, descriptive error for an oversize LLM-step payload.
+
+    Incident 2026-12-29: one LLM step's upload hit Temporal's server-side
+    payload error limit (10.6 MB vs 2 MB) and the step retried 16 times in
+    a silent loop — nothing bounded the size and nothing named the cause.
+    A retry re-plays the same oversized turn, so retrying is the bug; the
+    error is terminal and its message tells the operator what to do.
+    """
+    if side == "input":
+        remedy = (
+            "The conversation itself is over the limit: compact the "
+            "transcript (fewer turns, smaller tool results — bound tool "
+            "output or process files by script) before retrying."
+        )
+    else:
+        remedy = (
+            "The model emitted an oversized tool call: retry the task "
+            "asking for smaller writes (chunk the file, write per block) "
+            "instead of one giant argument."
+        )
+    return ApplicationError(
+        (
+            f"LLM step {side} payload too large to persist: {size:,} bytes "
+            f"exceeds the guard of {threshold:,} bytes. {remedy} "
+            "(TEMPORAL_LLM_STEP_PAYLOAD_GUARD_BYTES raises the guard with care)."
+        ),
+        type="PayloadGuardExceeded",
+        non_retryable=True,
+    )
+
+
 @activity.defn(name="agent.execute_llm_step")
 async def execute_llm_step(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Run one LLM turn with bound tools and return the structured response.
@@ -477,17 +528,40 @@ async def execute_llm_step(payload: Dict[str, Any]) -> Dict[str, Any]:
     owns the messages list. This makes replay safe per Temporal's
     determinism contract — each activity is a pure transformation.
 
+    Payload guard: both the serialized input (the transcript the workflow
+    owns) and the serialized result (which carries the model's own
+    tool-call arguments — ``bound_tool_output`` bounds tool results, not
+    model-emitted arguments) are measured against
+    ``TEMPORAL_LLM_STEP_PAYLOAD_GUARD_BYTES``; an oversize payload raises
+    ``PayloadGuardExceeded`` (terminal) instead of letting Temporal's
+    server-side limit reject the upload and retry the same turn forever.
+
     Heartbeats every 30 s so long LLM streams don't trip
     ``heartbeat_timeout``.
     """
-
 
     activity.logger.info(
         f"Agent LLM step: provider={payload.get('provider')} " f"model={payload.get('model')} messages={len(payload.get('messages', []))}"
     )
     activity.heartbeat(f"LLM step starting: {payload.get('model')}")
 
+    guard = _llm_step_payload_guard_bytes()
+    if guard > 0:
+        input_bytes = len(json.dumps(payload, default=str))
+        if input_bytes > guard:
+            activity.logger.error(
+                f"Agent LLM step payload guard (input): {input_bytes} bytes > {guard}"
+            )
+            raise _payload_guard_error(side="input", size=input_bytes, threshold=guard)
+
     result = await _execute_native_llm_step(payload)
+    if guard > 0:
+        result_bytes = len(json.dumps(result, default=str))
+        if result_bytes > guard:
+            activity.logger.error(
+                f"Agent LLM step payload guard (result): {result_bytes} bytes > {guard}"
+            )
+            raise _payload_guard_error(side="result", size=result_bytes, threshold=guard)
     activity.heartbeat("LLM step: model returned")
     return result
 

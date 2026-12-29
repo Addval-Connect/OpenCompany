@@ -904,6 +904,9 @@ class AgentWorkflow:
                 safe_activity_types = {
                     "MissingAgentProviderCredential",
                     "EmptyAgentPrompt",
+                    # The payload guard's message is operator-actionable
+                    # (what to compact / how to retry) — show it verbatim.
+                    "PayloadGuardExceeded",
                 }
                 if cause_type.startswith("LLMError."):
                     detail = (
