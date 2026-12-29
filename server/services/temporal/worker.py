@@ -150,13 +150,15 @@ def _watchdog_interval_seconds() -> float:
 
     Read at loop start (not module load) so test fixtures and env
     reloads pick up overrides. Falls back to the 60 s default when the
-    Settings object predates the key (stubs in older tests).
+    Settings object predates the key (stubs in older tests) or cannot be
+    constructed at all — a broken Settings must not take the watchdog
+    down with it.
     """
     from core.config import Settings
 
     try:
         raw = float(getattr(Settings(), "temporal_worker_watchdog_interval_seconds", 60.0) or 0.0)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 — fail-safe: the default keeps the watchdog alive
         return 60.0
     return max(0.0, raw)
 

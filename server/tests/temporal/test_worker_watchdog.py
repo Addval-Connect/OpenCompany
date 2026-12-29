@@ -258,3 +258,80 @@ async def test_watchdog_request_targets_activity_pollers():
     assert request.namespace == "test-ns"
     assert request.task_queue.name == "machina-default"
     assert request.task_queue_type == TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY
+
+
+# ---- Auditoría (29-dic): los caminos que la primera pasada declaró sin
+# ---- test. Cada hallazgo entra rojo-primero, mismo estándar del PR #82.
+
+
+async def test_rebuild_with_no_activities_leaves_the_queue_unarmed():
+    """``_build_queue_worker`` returning None on rebuild (activities gone)
+    logs, does NOT restart, and the queue leaves the watched map — a dead
+    rebuild must not spawn an empty worker loop pretending to poll."""
+    hang = _HangRun()
+    pool = TemporalWorkerPool(client=_fake_client({"machina-default": 0}), queues=["machina-default"])
+    builds = {"n": 0}
+
+    def build(queue):
+        builds["n"] += 1
+        return _SingleUseWorker(hang) if builds["n"] == 1 else None
+
+    pool._build_queue_worker = build  # type: ignore[method-assign]
+
+    with _patch_settings(interval=0.01):
+        await pool.start()
+        await asyncio.sleep(0.15)
+
+    try:
+        assert pool._rebuilds >= 1  # the watchdog tried
+        assert "machina-default" not in pool._queue_tasks  # not armed with an empty worker
+        assert all(t.done() or t is not pool._queue_tasks.get("machina-default") for t in pool._tasks)
+    finally:
+        await pool.stop()
+
+
+async def test_stop_mid_sweep_does_not_rearm_a_cancelled_worker():
+    """``stop()`` while the watchdog is mid-sweep: the _stopping flag must
+    win over the in-flight check — a worker cancelled by the shutdown must
+    never be re-armed by the watchdog's next tick."""
+    hang = _HangRun()
+    service = _FakeWorkflowService({"machina-default": 0})  # dead pollers
+    client = MagicMock()
+    client.namespace = "test-ns"
+    client.workflow_service = service
+
+    pool = TemporalWorkerPool(client=client, queues=["machina-default"])
+    pool._build_queue_worker = lambda queue: _SingleUseWorker(hang)  # type: ignore[method-assign]
+
+    with _patch_settings(interval=0.01):
+        await pool.start()
+        initial = pool._queue_tasks["machina-default"]
+        # Block the watchdog INSIDE its check, then stop: the check resumes
+        # after _stopping=True and must bail out instead of rebuilding.
+        gate = asyncio.Event()
+
+        async def gated_check(queue):
+            await gate.wait()
+            if pool._stopping:
+                return
+            await pool._watchdog_check(queue)
+
+        pool._watchdog_check = gated_check  # type: ignore[method-assign]
+        await asyncio.sleep(0.03)
+        stop_task = asyncio.create_task(pool.stop())
+        await asyncio.sleep(0.02)  # stop() has set _stopping and cancelled workers
+        gate.set()  # release the in-flight check
+        await stop_task
+
+    assert pool._rebuilds == 0  # no re-arm raced the shutdown
+    assert initial.done()  # the shutdown cancellation stuck
+    assert "machina-default" not in pool._queue_tasks
+
+
+def test_interval_falls_back_to_60s_when_settings_double_is_not_numeric():
+    """A Settings that raises on attribute access falls back to the default
+    interval (the watchdog stays ON), mirroring the resolver's contract."""
+    from services.temporal.worker import _watchdog_interval_seconds
+
+    with patch("core.config.Settings", side_effect=RuntimeError("not a settings object")):
+        assert _watchdog_interval_seconds() == 60.0
