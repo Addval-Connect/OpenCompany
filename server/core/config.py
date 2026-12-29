@@ -326,6 +326,21 @@ class Settings(BaseSettings):
         env="TEMPORAL_LLM_STEP_PAYLOAD_GUARD_BYTES",
         ge=0,
     )
+    # Zombie-task watch (incident 2026-12-29): every N seconds, sweep each
+    # ready namespace for team tasks stuck in "running" with no completion
+    # for longer than the threshold and surface them (log + WS broadcast)
+    # to the operator. Detection only — cancellation stays a human call.
+    # 0 interval disables the sweep.
+    temporal_zombie_task_interval_seconds: float = Field(
+        default=900.0,
+        env="TEMPORAL_ZOMBIE_TASK_INTERVAL_SECONDS",
+        ge=0,
+    )
+    temporal_zombie_task_stale_hours: float = Field(
+        default=1.0,
+        env="TEMPORAL_ZOMBIE_TASK_STALE_HOURS",
+        ge=0,
+    )
     # Backend-owned dev-server health monitor: after startup the lifespan
     # keeps probing the Temporal dev server at this interval and respawns
     # it if the child process dies while the backend stays up. Loopback

@@ -3393,6 +3393,33 @@ class Database:
             await session.refresh(task)
             return self._team_task_dict(task, [attempt])
 
+    async def get_stale_running_team_tasks(self, started_before: datetime) -> List[Dict[str, Any]]:
+        """Running team tasks with no completion, started before the cutoff.
+
+        Read-only sweep for the zombie-task watch (incident 2026-12-29): a
+        task whose child workflow stalls stays ``running`` with ``progress:
+        0`` forever — the operator needs it surfaced, not auto-cancelled.
+        Spans every team: the stall is a workflow-level condition, not a
+        team's.
+        """
+        try:
+            async with self.get_session() as session:
+                query = (
+                    select(TeamTask)
+                    .where(
+                        TeamTask.status == "running",
+                        TeamTask.completed_at.is_(None),
+                        TeamTask.started_at.is_not(None),
+                        TeamTask.started_at < started_before,
+                    )
+                    .order_by(TeamTask.started_at.asc())
+                )
+                result = await session.execute(query)
+                return [self._team_task_dict(t) for t in result.scalars().all()]
+        except Exception as e:
+            logger.error(f"Failed to get stale running team tasks: {e}")
+            return []
+
     async def get_team_tasks(self, team_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get team tasks, optionally filtered by status."""
         try:

@@ -332,6 +332,35 @@ async def _start_execution_engine(
         log(f"[Temporal] Worker pool started ({len(pool.queues)} queues)")
 
 
+async def start_zombie_task_watch(
+    app_state: Any,
+    settings: Settings,
+    log: Callable[[str], None],
+) -> None:
+    """Spawn the cross-namespace stale-running-task watch as a resident task.
+
+    Detection only — the sweep never mutates task state. Stored on
+    app_state so the lifespan shutdown can cancel it explicitly.
+    """
+    from services.temporal.zombie_task_watch import ZombieTaskWatch
+
+    watch = ZombieTaskWatch()
+    await watch.start()
+    app_state.temporal_zombie_task_watch = watch
+    log("[Temporal] Zombie-task watch started")
+
+
+async def stop_zombie_task_watch(app_state: Any) -> None:
+    """Cancel the resident watch, if running (idempotent)."""
+    watch = getattr(app_state, "temporal_zombie_task_watch", None)
+    if watch is not None:
+        try:
+            await watch.stop()
+        except Exception as exc:  # noqa: BLE001 — shutdown must never wedge on a watcher
+            logger.warning(f"Zombie-task watch stop raised: {exc}")
+    app_state.temporal_zombie_task_watch = None
+
+
 async def _bootstrap_tenant_clients(settings: Settings, log: Callable[[str], None]) -> None:
     """Connect a Temporal client for every ready tenant namespace.
 
